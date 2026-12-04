@@ -28,6 +28,8 @@ export default {
       ongoingSubtitle: '本周与下周庆尚北道各地的庆典 —— 自然地嵌入您的路线。',
       viewMore: '查看更多 →',
       autoSigunguToast: '未指定据点,将以 {{names}} 为中心生成路线。',
+
+      maxNightsToast: '一次最多可规划6晚7天,已按前7天生成路线。',
       heroTitleNew1: '慢慢地，',
       heroTitleNew2: '庆北。',
       heroSubtitleNew: '回答聊天机器人的几个问题，我们就为您生成路线。或从下方推荐路线开始。',
@@ -100,6 +102,23 @@ export default {
       hourOnly: '{{h}}小时',
       dayAll: '全部',
       dayNth: '第{{n}}天',
+
+      mealTitle: '用餐备选',
+
+      mealNear: '距{{name}} {{km}}公里',
+
+      saved: '已保存',
+
+      savedToast: '已保存到我的行程。',
+
+      saveLimit: '最多可保存{{max}}条路线。请先在我的行程中删除一条,再重新保存。',
+
+      saveLimitGo: '前往我的行程',
+
+      unsavedNote: '此路线尚未保存,目前仅暂存在本设备上。点击“保存”即可加入我的行程。',
+      dayTime: '车程约{{travel}} · 停留约{{stay}}',
+      estimateNote: '车程是按直线距离加道路修正估算的自驾时间,停留时间为各类场所的平均值。行程未考虑营业时间和休息日,出发前请在各地点页面确认。',
+      sparseNote: '该地区可选地点较少,部分日期行程较空。可以加选邻近市郡,或缩短行程。',
       dayFilter: '按天查看地图',
       visited: '访问点',
       visitedUnit: '处',
@@ -112,6 +131,9 @@ export default {
       empty: '尚未生成路线,请创建一条。',
       generating: '正在生成路线…',
       generateFailed: '路线生成失败。请检查网络后重试。',
+      partialData: '部分旅游信息未能加载,已仅用可用地点生成路线。稍后重试会更丰富。',
+
+      dataUnavailable: '未能加载旅游信息,无法生成路线。请稍后再试。',
       reorderHint: '拖动以重新排序',
       addPlace: '添加地点',
       remove: '删除',
@@ -149,7 +171,7 @@ export default {
     explore: {
       title: '分类',
       keywordPlaceholder: '韩屋·书院·寺刹·假面舞·伽耶…',
-      sortPopular: '热门',
+      sortPopular: '按名称',
       sortLabel: '排序',
       sortDistance: '距离',
       sortQuiet: '幽静优先',
@@ -222,7 +244,7 @@ export default {
       generateFromFavorites: '由收藏生成路线',
       empty: '尚未收藏任何项目。',
       emptyCourses: '尚无保存的路线。生成并保存一条路线吧。',
-      notEnough: '收藏不足,已自动补充附近地点。',
+      notEnough: '仅用收藏的地点生成路线,收藏3处以上路线会更充实。',
       unsave: '取消收藏',
       remove: '删除',
       savedToast: '已加入收藏。可在“我的旅行 > 收藏”中查看。',
@@ -265,6 +287,10 @@ export default {
       unitCourse: '条',
       festivalHint: '进行中 {{ongoing}} · 即将 {{upcoming}}',
       lastSaved: '最近保存 {{date}}',
+
+      draftTitle: '最近未保存的路线',
+
+      draftHint: '暂存中 · 点击继续查看',
       viewAll: '全部 {{n}} →',
       settingsRow: '设置 · 说明',
       emptyBody: '还没有收藏的景点、节庆或保存的路线。在“分类”中给喜欢的地方加星,即可在此汇集。',
@@ -308,6 +334,8 @@ export default {
       apiQuota: '今日公共旅游数据查询额度已用尽，无法载入新内容。请明天再试。',
       crashedTitle: '页面加载失败',
       crashedDesc: '可能是暂时的问题。请刷新或返回首页。',
+      notFoundTitle: '找不到页面',
+      notFoundDesc: '该地址已变更或不存在,请从首页重新查找。',
       updatedTitle: '新版本已就绪',
       updatedDesc: '应用已更新。刷新即可载入最新页面。',
       placeNotFound: '无法加载该地点信息。',
@@ -501,6 +529,10 @@ export default {
       startTitle: '和朋友一起规划路线',
       startSubtitle: '不必先建好路线。用空白路线开始,把路线密钥发给朋友邀请,就能免登录实时一起填入地点。',
       startEmpty: '用空白路线一起开始',
+
+      roomSaveLimit: '已创建共同规划房间。我的行程已保存{{max}}条路线,因此这条路线只能在房间中查看。',
+
+      joinSaveLimit: '已加入共同规划房间。我的行程已保存{{max}}条路线,因此这条路线只能在房间中查看。',
       startHint: '一个路线密钥(GB-XXXXX)即可与朋友实时共同编辑 — 接力添加地点、爱心投票等。',
       newCourseTitle: '我们一起的路线',
       emptyTitle: '一起来填吧',
@@ -613,9 +645,51 @@ export default {
         answerQuiet: '这个周末<1>{{quiet}}</1>较为清静。',
         answerBusy: '<2>{{busy}}</2>一如往常拥挤，<2>{{fest}}</2>因庆典而拥挤。',
         answerBusyNoFest: '<2>{{busy}}</2>一如往常拥挤。',
+
+        answerRainWide: '本周末庆北大部分地区有雨,因此未避开降雨,直接按清静程度挑选。',
+
+        answerSkippedRain: '更清静的{{names}}{{j}}因有降雨预报(降水概率60%以上)而未列入。',
+
+        countFail: '未能加载景点信息,请稍后再打开。',
+
+        q3NoFest: '本周末没有举办的庆典。',
         rankTop: '{{total}}个市郡中最清静',
         rankNth: '第{{n}}清静',
         ofMax: '{{name}}的1/{{n}}',
+
+        weekendLabel: '周末拥挤度',
+
+        weekendX: '平日的{{n}}倍',
+
+        weekendSame: '与平日相近',
+
+        trendLabel: '近期变化',
+
+        trendVal: '较上月{{pct}}',
+
+        lastYearLabel: '去年{{month}}',
+
+        surgeTitle: '周末格外拥挤的地方',
+
+        surgeHint: '周末单日访客远多于平日单日的市、郡。平日前往会清静许多。',
+
+        surgeX: '周末{{n}}倍',
+
+        weekdayDaily: '平日单日 {{n}}',
+
+        foreignTitle: '外国游客常去的地方',
+
+        foreignHint: '外国访客人数，以及其在外来访客中所占比例。',
+
+        foreignShare: '占比 {{pct}}%',
+
+        pickOther: '选择其他市、郡',
+
+        weekdayTip: '周末单日 {{we}}，平日单日 {{wd}} — 平日前往会清静许多。',
+
+        weekdayFlat: '周末单日 {{we}}，平日单日 {{wd}} — 换一天去拥挤程度也差不多。',
+
+        bdForeign: '外国游客 {{pct}}%',
         weather: '周末天气',
         rain: '降水概率 {{n}}%',
         rainMid: '中期预报 {{n}}%',
@@ -657,7 +731,6 @@ export default {
       },
       visitorsWeek: '周访客 {{n}}',
       metricName: '访客',
-      source: '韩国观光数据实验室 · 外地与外国访客（{{ym}} 基准）',
       sourceNoYm: '韩国观光数据实验室 · 外地与外国访客基准',
       unavailable: '未能加载访客统计，请稍后再试。',
       placeQuietRank: '幽静第 {{rank}} 名 / 共 {{total}}',
@@ -713,12 +786,13 @@ export default {
         reset: '重置条件',
         keyword: '关键词',
         keywordPlaceholder: '请输入关键词',
-        search: '搜索',
+        search: '立即生成',
         generating: '正在生成路线…',
-        infoTitle: '传统文化之旅，用数据更轻松、更亲近',
+        infoTitle: '制定路线',
         infoBody:
           '休玛鲁帮助每个人轻松便捷地走进庆尚北道的传统文化空间。将韩屋·书院·寺院·传统体验·乡土市场·庆典按据点·时间·偏好组合成一条路线。',
-        makeCourse: '去生成路线',
+        makeCourse: '制定路线',
+        hiddenTag: '{{regions}} · 清静指数靠前',
         statCourses: '精选路线',
         statSigungu: '庆北市·郡',
         statCategories: '传统文化类别',
@@ -733,7 +807,7 @@ export default {
         mediaTemplestayDesc: '在寺院留宿的\n住宿型项目',
         mediaSigungu: '市·郡',
         mediaSigunguDesc: '组成庆尚北道的\n基层自治团体',
-        popular: '热门路线',
+        popular: '推荐路线',
         themeTitle: '按喜好挑选的庆北传统文化路线',
         festivalTitle: '节庆 · 活动',
         festivalAll: '全部 {{n}} 项节庆',

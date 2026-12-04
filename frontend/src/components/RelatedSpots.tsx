@@ -21,6 +21,16 @@ import { useSettings } from '@/stores/settings'
  * 화면이 깔끔하게 유지된다. 가짜 데이터는 절대 만들지 않는다.
  * (활용신청 후 자동으로 채워진다 — 데이터 활용도 심사 포인트.)
  */
+/** 연관 관광지 API 의 분류명은 한국어로만 온다 — 외국어 화면용 표기. 표에 없으면 원문 그대로. */
+const RELATED_CAT: Record<string, Partial<Record<string, string>>> = {
+  관광지: { en: 'Attraction', ja: '観光地', zh: '景点' },
+  음식: { en: 'Food', ja: 'グルメ', zh: '美食' },
+  숙박: { en: 'Stay', ja: '宿泊', zh: '住宿' },
+  쇼핑: { en: 'Shopping', ja: 'ショッピング', zh: '购物' },
+  문화시설: { en: 'Culture', ja: '文化施設', zh: '文化设施' },
+  레포츠: { en: 'Leisure', ja: 'レジャー', zh: '休闲运动' },
+}
+
 export default function RelatedSpots({
   keyword,
   sigunguCode,
@@ -118,7 +128,7 @@ export default function RelatedSpots({
             >
               <span className="related-spots__name">{s.name}</span>
               {s.categoryName && (
-                <span className="related-spots__cat">{s.categoryName}</span>
+                <span className="related-spots__cat">{RELATED_CAT[s.categoryName]?.[lang] ?? s.categoryName}</span>
               )}
             </button>
           </li>

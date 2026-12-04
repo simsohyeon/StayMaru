@@ -40,13 +40,16 @@ function answerBoth(batchStatus = 200) {
       const reqs = parseBatchUrl(url)
       return {
         status: 200,
-        data: reqs.map((r) => ({ status: 200, body: JSON.stringify(tourBody(`c-${r.query.sigunguCode}`)) })),
+        data: reqs.map((r) => ({ status: 200, body: JSON.stringify(tourBody(`c-${r.query.lDongSignguCd}`)) })),
       }
     }
     const u = new URL(url, 'http://x')
-    return { status: 200, data: tourBody(`d-${u.searchParams.get('sigunguCode')}`) }
+    return { status: 200, data: tourBody(`d-${u.searchParams.get('lDongSignguCd')}`) }
   })
 }
+
+/** 테스트에 쓰는 시군구 코드 → 법정동 시군구 코드 (constants/sigungu.ts 의 ldong 에서 '47' 을 뗀 값). */
+const LDONG: Record<number, string> = { 2: '130', 4: '190', 6: '150', 10: '840', 12: '770' }
 
 beforeEach(() => {
   getMock.mockReset()
@@ -65,11 +68,12 @@ describe('callTour 배칭', () => {
     expect(url.startsWith(BATCH_PREFIX)).toBe(true)
     const reqs = parseBatchUrl(url)
     expect(reqs.map((r) => r.path)).toEqual(Array(3).fill('KorService2/areaBasedList2'))
-    expect(reqs.map((r) => r.query.sigunguCode)).toEqual(['2', '4', '6'])
-    expect(reqs[0].query).toMatchObject({ MobileOS: 'ETC', MobileApp: 'Shimmaru', _type: 'json', areaCode: '35' })
+    // 시군구는 법정동 코드로 나간다 — 경주 130 · 김천 150 · 구미 190.
+    expect(reqs.map((r) => r.query.lDongSignguCd)).toEqual(['130', '150', '190'])
+    expect(reqs[0].query).toMatchObject({ MobileOS: 'ETC', MobileApp: 'Shimmaru', _type: 'json', lDongRegnCd: '47' })
 
     // 각 호출자는 자기 요청의 응답을 받는다 (정렬로 순서가 바뀌어도 매핑이 유지된다).
-    results.forEach((r, i) => expect(r.items.map((p) => p.id)).toEqual([`c-${codes[i]}`]))
+    results.forEach((r, i) => expect(r.items.map((p) => p.id)).toEqual([`c-${LDONG[codes[i]]}`]))
   })
 
   it('단건은 배치 대신 개별 URL 로 보낸다 (엣지 캐시 히트율 유지)', async () => {
@@ -79,7 +83,7 @@ describe('callTour 배칭', () => {
     expect(getMock).toHaveBeenCalledTimes(1)
     const url = getMock.mock.calls[0][0] as string
     expect(url.startsWith('/api/tour/KorService2/areaBasedList2?')).toBe(true)
-    expect(r.items.map((p) => p.id)).toEqual(['d-8'])
+    expect(r.items.map((p) => p.id)).toEqual(['d-920'])
   })
 
   it('배치 엔드포인트가 실패하면 개별 호출로 폴백해 결과를 채운다', async () => {
@@ -92,6 +96,6 @@ describe('callTour 배칭', () => {
     const urls = getMock.mock.calls.map((c) => c[0] as string)
     expect(urls.filter((u) => u.startsWith(BATCH_PREFIX))).toHaveLength(1)
     expect(urls.filter((u) => u.startsWith('/api/tour/'))).toHaveLength(2)
-    results.forEach((r, i) => expect(r.items.map((p) => p.id)).toEqual([`d-${codes[i]}`]))
+    results.forEach((r, i) => expect(r.items.map((p) => p.id)).toEqual([`d-${LDONG[codes[i]]}`]))
   })
 })

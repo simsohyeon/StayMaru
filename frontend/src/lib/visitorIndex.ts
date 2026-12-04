@@ -1,8 +1,71 @@
+import { LDONG_TO_SIGUNGU } from '../constants/sigungu.js'
+
 /** 시군별 방문자 합계 — api/bigdata.ts 의 DataLab 응답을 이 형태로 집계한다. */
 export interface RegionVisit {
   sigunguCode: number
   /** 외지인+외국인 방문자 합계 (대표 주간 누계, 일 net 기준) */
   visitors: number
+  /** 그중 외국인 합계 */
+  foreign?: number
+  /** 같은 주간의 주말(토·일) 하루 평균 · 평일 하루 평균 */
+  weekendAvg?: number
+  weekdayAvg?: number
+  /** 직전 달 같은 주간 합계 — "지난달보다" */
+  prevVisitors?: number
+  /** 작년, 지금과 같은 달의 같은 주간 합계 — 계절을 맞춘 비교 */
+  lastYearVisitors?: number
+}
+
+/**
+ * 데이터랩 일자별 행(전국) → 경북 시·군별 집계. 브라우저 직접 호출과 서버 적재가 같은 계산을 쓴다.
+ * 인구에 비례해 쏠리는 현지인(touDivCd=1)은 빼야 관광 신호에 가깝다 — 외지인(2)+외국인(3)만.
+ * ponytail: 평일 평균에 공휴일이 섞인다(요일 코드만 본다). 공휴일 달력을 붙이면 분리할 수 있다.
+ */
+export function aggregateVisits(rows: Record<string, string | undefined>[]): RegionVisit[] {
+  const acc = new Map<number, { total: number; foreign: number; weekend: number; weekday: number }>()
+  const weekendDays = new Set<string>()
+  const weekdayDays = new Set<string>()
+  for (const it of rows) {
+    const code = LDONG_TO_SIGUNGU[it.signguCode ?? '']
+    if (!code) continue // 경북(47xxx) 외 또는 포항 통합코드(47110) 제외
+    if (it.touDivCd !== '2' && it.touDivCd !== '3') continue
+    const n = Number(it.touNum ?? 0)
+    if (!Number.isFinite(n) || n <= 0) continue
+    const isWeekend = it.daywkDivCd === '6' || it.daywkDivCd === '7' // 1=월 … 6=토 7=일
+    if (it.baseYmd && it.daywkDivCd) (isWeekend ? weekendDays : weekdayDays).add(it.baseYmd)
+    const a = acc.get(code) ?? { total: 0, foreign: 0, weekend: 0, weekday: 0 }
+    a.total += n
+    if (it.touDivCd === '3') a.foreign += n
+    if (isWeekend) a.weekend += n
+    else a.weekday += n
+    acc.set(code, a)
+  }
+  const split = weekendDays.size > 0 && weekdayDays.size > 0
+  return [...acc.entries()]
+    .map(([sigunguCode, a]) => ({
+      sigunguCode,
+      visitors: Math.round(a.total),
+      foreign: Math.round(a.foreign),
+      ...(split
+        ? { weekendAvg: Math.round(a.weekend / weekendDays.size), weekdayAvg: Math.round(a.weekday / weekdayDays.size) }
+        : {}),
+    }))
+    .sort((a, b) => b.visitors - a.visitors)
+}
+
+/** 비교할 두 달(YYYYMM) — 기준월의 직전 달, 그리고 작년의 '지금과 같은 달'. */
+export function comparisonYms(baseYm: string, now: Date = new Date()): { prev: string; lastYear: string } {
+  const ym = (y: number, m0: number) => {
+    const d = new Date(Date.UTC(y, m0, 1))
+    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+  }
+  return { prev: ym(Number(baseYm.slice(0, 4)), Number(baseYm.slice(4)) - 2), lastYear: ym(now.getFullYear() - 1, now.getMonth()) }
+}
+
+/** 비교 달 집계를 기준 집계에 붙인다. 못 받은 달은 비워 둔다(화면에서 생략). */
+export function withComparisons(base: RegionVisit[], prev?: RegionVisit[], lastYear?: RegionVisit[]): RegionVisit[] {
+  const of = (xs: RegionVisit[] | undefined, code: number) => xs?.find((x) => x.sigunguCode === code)?.visitors
+  return base.map((v) => ({ ...v, prevVisitors: of(prev, v.sigunguCode), lastYearVisitors: of(lastYear, v.sigunguCode) }))
 }
 
 /**

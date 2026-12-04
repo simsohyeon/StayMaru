@@ -28,6 +28,8 @@ export default {
       ongoingSubtitle: 'Festivals running this week and next — we slot them naturally into your course.',
       viewMore: 'View more →',
       autoSigunguToast: 'No region picked — building around {{names}}.',
+
+      maxNightsToast: 'Courses cover up to 7 days. This one uses the first 7 days.',
       heroTitleNew1: 'Slowly,',
       heroTitleNew2: 'Gyeongbuk.',
       heroSubtitleNew: 'Answer a few quick questions and we’ll build your course. Or start from one of the curated courses below.',
@@ -100,6 +102,23 @@ export default {
       hourOnly: '{{h}}h',
       dayAll: 'All',
       dayNth: 'Day {{n}}',
+
+      mealTitle: 'Places to eat',
+
+      mealNear: '{{km}} km from {{name}}',
+
+      saved: 'Saved',
+
+      savedToast: 'Saved to My Trip.',
+
+      saveLimit: 'You can save up to {{max}} courses. Delete one in My Trip, then save again.',
+
+      saveLimitGo: 'Go to My Trip',
+
+      unsavedNote: 'This course is not saved yet. It is kept on this device for now; press Save to add it to My Trip.',
+      dayTime: 'about {{travel}} driving · about {{stay}} visiting',
+      estimateNote: 'Travel times are car estimates from straight-line distance with a road factor, and visit times are averages by place type. Opening hours and closing days are not reflected, so check each place before you go.',
+      sparseNote: 'Few places were found in this area, so some days are nearly empty. Add a nearby city or county, or shorten the trip.',
       dayFilter: 'Filter map by day',
       visited: 'Stops',
       visitedUnit: 'places',
@@ -112,6 +131,9 @@ export default {
       empty: 'No course yet. Build one above.',
       generating: 'Building your course…',
       generateFailed: 'Could not build the course. Check your connection and try again.',
+      partialData: 'Some tourism data could not be loaded, so this course uses only what was available. Try again later for more variety.',
+
+      dataUnavailable: 'We could not load tourism data, so the course was not created. Please try again in a moment.',
       reorderHint: 'Drag to reorder',
       addPlace: 'Add place',
       remove: 'Remove',
@@ -149,7 +171,7 @@ export default {
     explore: {
       title: 'Categories',
       keywordPlaceholder: 'hanok, seowon, temple, mask dance, gaya…',
-      sortPopular: 'Popular',
+      sortPopular: 'Name',
       sortLabel: 'Sort',
       sortDistance: 'Distance',
       sortQuiet: 'Quietest',
@@ -222,7 +244,7 @@ export default {
       generateFromFavorites: 'Build course from saved',
       empty: 'Nothing saved yet.',
       emptyCourses: 'No saved courses yet. Generate a course and save it.',
-      notEnough: 'Not enough saved items — filled in with nearby suggestions.',
+      notEnough: 'Courses use only your saved places — save 3 or more for a fuller route.',
       unsave: 'unsave',
       remove: 'remove',
       savedToast: 'Saved. Find it under My Trip > Saved.',
@@ -265,6 +287,10 @@ export default {
       unitCourse: 'courses',
       festivalHint: '{{ongoing}} on now · {{upcoming}} upcoming',
       lastSaved: 'Last saved {{date}}',
+
+      draftTitle: 'Latest unsaved course',
+
+      draftHint: 'Kept temporarily · tap to continue',
       viewAll: 'View all {{n}} →',
       settingsRow: 'Settings & notices',
       emptyBody: "You haven't saved any places, festivals or courses yet. Star what you like in Categories to collect them here.",
@@ -308,6 +334,8 @@ export default {
       apiQuota: 'Today’s public tourism data quota has run out, so new results cannot be loaded. Please try again tomorrow.',
       crashedTitle: 'This screen failed to load',
       crashedDesc: 'It may be a temporary glitch. Try refreshing or go back home.',
+      notFoundTitle: 'Page not found',
+      notFoundDesc: 'This address has moved or does not exist. Please start again from home.',
       updatedTitle: 'A new version is ready',
       updatedDesc: 'The app was updated. Refresh to continue with the latest screen.',
       placeNotFound: 'Could not load this place.',
@@ -501,6 +529,10 @@ export default {
       startTitle: 'Plan a trip together',
       startSubtitle: "No need to build a course first. Start with an empty one, invite friends with the course key, and fill it in together in real time — no login.",
       startEmpty: 'Start together (empty course)',
+
+      roomSaveLimit: 'Your shared room is ready. My Trip already holds {{max}} saved courses, so this course is only available in the room.',
+
+      joinSaveLimit: 'You joined the shared room. My Trip already holds {{max}} saved courses, so this course is only available in the room.',
       startHint: 'One course key (GB-XXXXX) = real-time co-editing with friends — relay stops, heart votes, and more.',
       newCourseTitle: 'Our shared course',
       emptyTitle: 'Fill it in together?',
@@ -613,9 +645,51 @@ export default {
         answerQuiet: 'This weekend <1>{{quiet}}</1> stay quiet.',
         answerBusy: '<2>{{busy}}</2> are busy as usual, <2>{{fest}}</2> busy with festivals.',
         answerBusyNoFest: '<2>{{busy}}</2> are busy as usual.',
+
+        answerRainWide: 'Rain is forecast across most of Gyeongbuk this weekend, so these are simply the quietest places.',
+
+        answerSkippedRain: 'Quieter {{names}}{{j}} left out because of a rain forecast (60% or higher).',
+
+        countFail: 'Could not load place data. Please try again in a moment.',
+
+        q3NoFest: 'No festivals are on this weekend.',
         rankTop: 'Quietest of {{total}}',
         rankNth: '#{{n}} quietest',
         ofMax: '1/{{n}} of {{name}}',
+
+        weekendLabel: 'Weekend crowding',
+
+        weekendX: '{{n}}× weekdays',
+
+        weekendSame: 'About the same as weekdays',
+
+        trendLabel: 'Recent trend',
+
+        trendVal: '{{pct}} vs last month',
+
+        lastYearLabel: 'Last {{month}}',
+
+        surgeTitle: 'Places that fill up on weekends',
+
+        surgeHint: 'Areas with far more visitors on a weekend day than on a weekday. Go on a weekday for a quieter trip.',
+
+        surgeX: '{{n}}× on weekends',
+
+        weekdayDaily: '{{n}} a day on weekdays',
+
+        foreignTitle: 'Popular with international visitors',
+
+        foreignHint: 'Number of international visitors, and their share of all non-resident visitors.',
+
+        foreignShare: '{{pct}}% share',
+
+        pickOther: 'Choose another area',
+
+        weekdayTip: '{{we}} a day on weekends, {{wd}} on weekdays — a weekday visit is noticeably quieter.',
+
+        weekdayFlat: '{{we}} a day on weekends, {{wd}} on weekdays — crowding is similar whichever day you go.',
+
+        bdForeign: '{{pct}}% international',
         weather: 'Weekend weather',
         rain: 'Rain {{n}}%',
         rainMid: 'Mid-range {{n}}%',
@@ -657,7 +731,6 @@ export default {
       },
       visitorsWeek: '{{n}} weekly visits',
       metricName: 'visitors',
-      source: 'Korea Tourism Data Lab · non-resident and foreign visitors ({{ym}})',
       sourceNoYm: 'Korea Tourism Data Lab · non-resident and foreign visitors',
       unavailable: 'Visitor statistics could not be loaded. Please try again shortly.',
       placeQuietRank: '#{{rank}} quietest of {{total}}',
@@ -713,12 +786,13 @@ export default {
         reset: 'Reset filters',
         keyword: 'Keyword',
         keywordPlaceholder: 'Enter a keyword',
-        search: 'Search',
+        search: 'Create now',
         generating: 'Building your course…',
-        infoTitle: 'Heritage travel, made easy with data',
+        infoTitle: 'Build a course',
         infoBody:
           'StayMaru helps anyone discover the traditional culture of Gyeongsangbuk-do. Hanok, seowon, temples, hands-on crafts, local markets and festivals are woven into one course by base, dates and taste.',
         makeCourse: 'Build a course',
+        hiddenTag: '{{regions}} · quietest by visitor data',
         statCourses: 'Curated courses',
         statSigungu: 'Gyeongbuk counties',
         statCategories: 'Heritage categories',
@@ -733,7 +807,7 @@ export default {
         mediaTemplestayDesc: 'Overnight programs\nin mountain temples',
         mediaSigungu: 'Counties',
         mediaSigunguDesc: 'Cities and counties\nof Gyeongsangbuk-do',
-        popular: 'Popular courses',
+        popular: 'Recommended courses',
         themeTitle: 'Gyeongbuk heritage courses, picked for your taste',
         festivalTitle: 'Festivals & events',
         festivalAll: 'All {{n}} festivals',

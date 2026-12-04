@@ -38,6 +38,7 @@ const KHS_PAGE_ROUTES = new Set([
   '/insights',
   '/settings',
   '/themes',
+  '/builder',
   // 운영 대시보드도 같은 크롬을 쓴다 — 셸 기본 헤더는 폰에서 워드마크+CTA 가 좁은 화면을 넘친다.
   '/admin',
 ])
@@ -111,13 +112,7 @@ export default function AppShell() {
               <LangSwitch />
               <button
                 type="button"
-                onClick={() => {
-                  // 홈의 빌더 리스너가 받아 모달 오픈. 홈이 아니면 먼저 이동.
-                  if (location.pathname !== '/') nav('/')
-                  window.setTimeout(() => {
-                    window.dispatchEvent(new Event('shimmaru:open-builder'))
-                  }, 60)
-                }}
+                onClick={() => nav('/builder')}
                 className="btn-primary app-shell__generate"
               >
                 {t('home.generate')}

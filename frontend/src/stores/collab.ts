@@ -4,7 +4,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { CollabContributor, Course } from '@/types/domain'
 import { getSupabase, peekSupabase, isCollabConfigured, type SharedCourseRow } from '@/lib/supabase'
 import { mergeCourses } from '@/lib/courseEngine'
-import { useCourses } from '@/stores/courses'
+import { MAX_SAVED, useCourses } from '@/stores/courses'
+import { askConfirm } from '@/stores/confirm'
 
 /**
  * 코스 실시간 협업 스토어 — 로그인 없이 "코스 키(방 코드)" 하나로 친구와 같은 코스를 CRUD.
@@ -55,7 +56,8 @@ interface CollabState {
 
   setNickname: (name: string) => void
   /** 새 방 생성 — 코스를 서버에 올리고 코드를 반환. 코스에 collabCode/contributor 를 심는다. */
-  createRoom: (course: Course) => Promise<{ result: CollabResult; code?: string }>
+  /** saved=false 면 방은 만들어졌지만 내 여행 저장 한도에 걸려 개인 저장은 되지 않았다. */
+  createRoom: (course: Course) => Promise<{ result: CollabResult; code?: string; saved?: boolean }>
   /** 기존 방 참여 — 서버 코스를 받아 current 로 세팅. */
   joinRoom: (code: string) => Promise<CollabResult>
   /** 현재 코스를 서버에 반영(디바운스). 협업 중이 아니면 no-op. */
@@ -116,9 +118,9 @@ export const useCollab = create<CollabState>()(
         }
         set({ code, version: 1, status: 'connecting' })
         useCourses.getState().setCurrent(seeded)
-        useCourses.getState().save(seeded)
+        const saved = useCourses.getState().save(seeded)
         void subscribe(code, set, get)
-        return { result: 'ok', code }
+        return { result: 'ok', code, saved }
       },
 
       joinRoom: async (rawCode) => {
@@ -237,5 +239,23 @@ async function subscribe(
     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
       set({ status: 'error' })
     }
+  })
+}
+
+/** 지금 보고 있는 방의 코스가 내 여행에 들어갔는지 — 참여 직후 한도에 걸렸는지 볼 때 쓴다. */
+export function isCurrentCourseSaved(): boolean {
+  const { current, saved } = useCourses.getState()
+  return !!current && saved.some((c) => c.id === current.id)
+}
+
+/** 방은 만들었지만(또는 참여했지만) 내 여행 한도에 걸렸을 때의 안내. true 면 사용자가 '내 여행으로 이동'을 골랐다. */
+export function askRoomSaveLimit(
+  t: (k: string, o?: Record<string, unknown>) => string,
+  kind: 'create' | 'join' = 'create',
+): Promise<boolean> {
+  return askConfirm({
+    message: t(kind === 'join' ? 'collab.joinSaveLimit' : 'collab.roomSaveLimit', { max: MAX_SAVED }),
+    confirmLabel: t('course.saveLimitGo'),
+    cancelLabel: t('common.close'),
   })
 }

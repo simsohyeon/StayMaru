@@ -7,12 +7,23 @@ interface CoursesState {
   saved: Course[]
   recent: Course[]
   current?: Course
-  save: (c: Course) => void
+  /** 마지막으로 만든 미저장 코스 1건 — 기기에만 임시 보관(새로고침·재방문 시 이어보기). 저장하면 비워진다. */
+
+  draft?: Course
+
+  setDraft: (c: Course | undefined) => void
+
+  /** 편집 반영 — 저장된 코스면 저장본을, 임시 보관 중이면 임시본을 갱신한다. 새로 저장하지는 않는다. */
+
+  touch: (c: Course) => void
+
+  /** 저장했으면 true. 이미 MAX_SAVED 건이 찼고 새 코스면 아무것도 바꾸지 않고 false — 저장한 코스를 자동으로 밀어내지 않는다. */
+  save: (c: Course) => boolean
   remove: (id: string) => void
   setCurrent: (c?: Course) => void
 }
 
-const MAX_SAVED = 50
+export const MAX_SAVED = 50
 
 /**
  * 저장 코스 — localStorage(persist) 가 즉시 반영되는 로컬 캐시이고, 서버(/api/courses)가 보관본이다.
@@ -22,22 +33,34 @@ const MAX_SAVED = 50
  */
 export const useCourses = create<CoursesState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       saved: [],
       recent: [],
       current: undefined,
+      draft: undefined,
       save: (c) => {
+        const { saved } = get()
+        if (saved.length >= MAX_SAVED && !saved.some((x) => x.id === c.id)) return false
         set((s) => ({
-          saved: [c, ...s.saved.filter((x) => x.id !== c.id)].slice(0, MAX_SAVED),
+          saved: [c, ...s.saved.filter((x) => x.id !== c.id)],
+          // 저장했으면 더는 임시 보관본이 아니다.
+          draft: s.draft?.id === c.id ? undefined : s.draft,
         }))
         void saveCourseRemote(c)
+        return true
       },
       remove: (id) => {
         set((s) => ({
           saved: s.saved.filter((c) => c.id !== id),
           recent: s.recent.filter((c) => c.id !== id),
+          draft: s.draft?.id === id ? undefined : s.draft,
         }))
         void deleteCourseRemote(id)
+      },
+      setDraft: (c) => set({ draft: c }),
+      touch: (c) => {
+        if (get().saved.some((x) => x.id === c.id)) get().save(c)
+        else if (get().draft?.id === c.id) set({ draft: c })
       },
       setCurrent: (c) =>
         set((s) => ({
@@ -63,5 +86,6 @@ async function mergeFromServer(): Promise<void> {
   const remoteIds = new Set(remote.map((c) => c.id))
   const localOnly = local.filter((c) => !remoteIds.has(c.id))
   for (const c of localOnly) void saveCourseRemote(c)
-  useCourses.setState({ saved: [...remote, ...localOnly].slice(0, MAX_SAVED) })
+  // 합친 결과가 상한을 넘어도 자르지 않는다 — 사용자가 저장한 코스는 직접 지울 때만 사라진다.
+  useCourses.setState({ saved: [...remote, ...localOnly] })
 }

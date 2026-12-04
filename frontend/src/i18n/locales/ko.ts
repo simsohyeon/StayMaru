@@ -28,6 +28,8 @@ export default {
       ongoingSubtitle: '이번 주와 다음 달, 경상북도 곳곳의 축제. 코스에 자연스럽게 끼워 넣어드릴게요.',
       viewMore: '더 보기 →',
       autoSigunguToast: '거점을 지정하지 않아 {{names}} 기준으로 코스를 만들어요.',
+
+      maxNightsToast: '한 번에 6박 7일까지 짤 수 있어요. 앞의 7일로 코스를 만들었어요.',
       heroTitleNew1: '천천히 머무는,',
       heroTitleNew2: '경북.',
       heroSubtitleNew: '챗봇이 묻는 몇 가지에 답하면 코스를 만들어 드려요. 또는 아래 추천 코스 중 하나로 시작하세요.',
@@ -100,6 +102,23 @@ export default {
       hourOnly: '{{h}}시간',
       dayAll: '전체',
       dayNth: '{{n}}일차',
+
+      mealTitle: '식사 후보',
+
+      mealNear: '{{name}}에서 {{km}}km',
+
+      saved: '저장됨',
+
+      savedToast: '내 여행에 저장했어요.',
+
+      saveLimit: '코스는 최대 {{max}}개까지 저장할 수 있어요. 내 여행에서 코스를 하나 삭제한 뒤 다시 저장해 주세요.',
+
+      saveLimitGo: '내 여행으로 이동',
+
+      unsavedNote: '아직 저장하지 않은 코스예요. 이 기기에 임시로 보관되며, 저장을 누르면 내 여행에 추가돼요.',
+      dayTime: '이동 약 {{travel}} · 머무름 약 {{stay}}',
+      estimateNote: '이동 시간은 직선거리에 도로 보정을 더한 자차 기준 추정이고, 머무름 시간은 장소 유형별 평균이에요. 운영시간·휴무일은 일정에 반영되지 않았으니 방문 전에 각 장소에서 확인해 주세요.',
+      sparseNote: '이 지역에서 찾은 장소가 적어 일정이 비는 날이 있어요. 인근 시·군을 함께 고르거나 기간을 줄여 보세요.',
       dayFilter: '일차별 지도 보기',
       visited: '방문지',
       visitedUnit: '곳',
@@ -112,6 +131,9 @@ export default {
       empty: '아직 생성된 코스가 없습니다. 코스를 만들어 보세요.',
       generating: '코스를 만들고 있어요…',
       generateFailed: '코스를 만들지 못했어요. 네트워크 상태를 확인하고 다시 시도해 주세요.',
+      partialData: '일부 관광정보를 불러오지 못해, 불러온 장소만으로 코스를 만들었어요. 잠시 후 다시 만들면 더 다양해져요.',
+
+      dataUnavailable: '관광정보를 불러오지 못해 코스를 만들지 못했어요. 잠시 후 다시 시도해 주세요.',
       reorderHint: '드래그해서 순서를 바꾸세요',
       addPlace: '장소 추가',
       remove: '삭제',
@@ -149,7 +171,7 @@ export default {
     explore: {
       title: '카테고리',
       keywordPlaceholder: '한옥·서원·사찰·탈춤·가야…',
-      sortPopular: '인기순',
+      sortPopular: '이름순',
       sortLabel: '정렬',
       sortDistance: '거리순',
       sortQuiet: '한적순',
@@ -226,7 +248,7 @@ export default {
       generateFromFavorites: '찜으로 코스 만들기',
       empty: '아직 찜한 항목이 없어요.',
       emptyCourses: '아직 저장한 코스가 없어요. 코스를 만들어 저장해 보세요.',
-      notEnough: '찜이 부족해 인근 장소를 자동으로 추천했어요.',
+      notEnough: '찜한 곳만으로 코스를 짜요. 3곳 이상 담으면 더 알찬 코스가 돼요.',
       unsave: '해제',
       remove: '삭제',
       savedToast: '찜에 담았어요. 내 여행 > 찜 목록에서 볼 수 있어요.',
@@ -269,6 +291,10 @@ export default {
       unitCourse: '개',
       festivalHint: '진행 중 {{ongoing}} · 예정 {{upcoming}}',
       lastSaved: '마지막 저장 {{date}}',
+
+      draftTitle: '저장하지 않은 최근 코스',
+
+      draftHint: '임시 보관 중 · 눌러서 이어보기',
       viewAll: '전체 {{n}} →',
       settingsRow: '설정 · 안내',
       emptyBody: '아직 찜한 장소·축제나 저장한 코스가 없어요. 카테고리에서 마음에 드는 곳에 별표를 눌러 모아 보세요.',
@@ -312,6 +338,8 @@ export default {
       apiQuota: '오늘 공공 관광정보 조회 한도를 다 써서 새 정보를 불러오지 못했습니다. 내일 다시 이용해 주세요.',
       crashedTitle: '화면을 불러오지 못했어요',
       crashedDesc: '일시적인 문제일 수 있어요. 새로고침하거나 홈으로 돌아가 주세요.',
+      notFoundTitle: '페이지를 찾을 수 없어요',
+      notFoundDesc: '주소가 바뀌었거나 없는 페이지예요. 홈에서 다시 찾아 주세요.',
       updatedTitle: '새 버전이 준비됐어요',
       updatedDesc: '앱이 업데이트되었습니다. 새로고침하면 최신 화면으로 이어집니다.',
       placeNotFound: '장소 정보를 불러오지 못했어요.',
@@ -505,6 +533,10 @@ export default {
       startTitle: '친구와 함께 코스 짜기',
       startSubtitle: '코스를 미리 만들 필요 없어요. 빈 코스로 시작해 코스 키로 친구를 초대하면, 로그인 없이 실시간으로 같이 장소를 채워갑니다.',
       startEmpty: '빈 코스로 함께 시작',
+
+      roomSaveLimit: '함께 짜기 방을 만들었어요. 내 여행에 저장된 코스가 {{max}}개라 이 코스는 방에서만 볼 수 있어요.',
+
+      joinSaveLimit: '함께 짜기 방에 참여했어요. 내 여행에 저장된 코스가 {{max}}개라 이 코스는 방에서만 볼 수 있어요.',
       startHint: '코스 키(GB-XXXXX) 하나면 친구와 실시간 공동 편집 — 릴레이로 장소 추가, 하트 투표까지.',
       newCourseTitle: '우리 함께 짜는 코스',
       emptyTitle: '함께 채워볼까요?',
@@ -617,9 +649,51 @@ export default {
         answerQuiet: '이번 주말은 <1>{{quiet}}</1>{{quietJ}} 조용해요.',
         answerBusy: '<2>{{busy}}</2>{{busyJ}} 평소처럼, <2>{{fest}}</2>{{festJ}} 축제로 붐빕니다.',
         answerBusyNoFest: '<2>{{busy}}</2>{{busyJ}} 평소처럼 붐빕니다.',
+
+        answerRainWide: '이번 주말은 경북 대부분에 비 예보가 있어, 비를 피하지 않고 한적한 순으로 골랐어요.',
+
+        answerSkippedRain: '더 한적한 {{names}}{{j}} 비 예보(강수확률 60% 이상)라 뺐어요.',
+
+        countFail: '장소 정보를 불러오지 못했어요. 잠시 후 다시 열어 주세요.',
+
+        q3NoFest: '이번 주말에 열리는 축제가 없어요.',
         rankTop: '{{total}}곳 중 가장 한적',
         rankNth: '{{n}}번째로 한적',
         ofMax: '{{name}}의 1/{{n}}',
+
+        weekendLabel: '주말 붐빔',
+
+        weekendX: '평일의 {{n}}배',
+
+        weekendSame: '평일과 비슷',
+
+        trendLabel: '최근 흐름',
+
+        trendVal: '지난달보다 {{pct}}',
+
+        lastYearLabel: '작년 {{month}}',
+
+        surgeTitle: '주말에 유독 몰리는 곳',
+
+        surgeHint: '평일 하루보다 주말 하루에 방문자가 훨씬 많은 시·군이에요. 평일에 가면 한결 조용해요.',
+
+        surgeX: '주말 {{n}}배',
+
+        weekdayDaily: '평일 하루 {{n}}',
+
+        foreignTitle: '외국인이 많이 찾는 곳',
+
+        foreignHint: '외국인 방문자 수와, 외부 방문자 가운데 외국인이 차지하는 비중이에요.',
+
+        foreignShare: '비중 {{pct}}%',
+
+        pickOther: '다른 시·군 고르기',
+
+        weekdayTip: '주말 하루 {{we}}, 평일 하루 {{wd}} — 평일에 가면 한결 조용해요.',
+
+        weekdayFlat: '주말 하루 {{we}}, 평일 하루 {{wd}} — 요일을 바꿔도 붐빔은 비슷해요.',
+
+        bdForeign: '외국인 {{pct}}%',
         weather: '이번 주말 날씨',
         rain: '강수확률 {{n}}%',
         rainMid: '중기예보 {{n}}%',
@@ -627,7 +701,7 @@ export default {
         festivalOverlap: '겹치는 축제',
         none: '없음',
         festivalCount: '{{n}}개 진행',
-        makeCourse: '{{name}}으로 코스 만들기',
+        makeCourse: '{{name}}{{ro}} 코스 만들기',
         q2Title: '가려던 곳이 붐비면, 대신 어디로?',
         q2Sub: '인기 지역을 고르면 이번 주 붐빔과 "같은 결, 더 조용한 곳"을 알려드려요',
         thisWeekend: '{{name}}, 이번 주말',
@@ -640,10 +714,10 @@ export default {
         noFest: '겹치는 축제 없음',
         hasFest: '축제 {{n}}개 겹침',
         strong: '{{cat}} {{n}}곳',
-        stillGo: '그래도 {{name}}으로 코스 만들기',
+        stillGo: '그래도 {{name}}{{ro}} 코스 만들기',
         altTitle: '같은 결({{cat}})인데 더 조용한 곳',
         altCmp: '{{metric}} {{name}}의 <1>1/{{n}}</1> · {{cat}} {{count}}곳',
-        altGo: '{{name}}으로 코스 만들기 →',
+        altGo: '{{name}}{{ro}} 코스 만들기 →',
         altNone: '{{name}}의 {{cat}}에 비할 만한 조용한 시·군이 아직 없어요. 위의 이번 주말 추천을 참고하세요.',
         altRule: '대안은 "{{name}}에서 장소가 많은 카테고리"를 기준으로, 그 카테고리 장소가 5곳 이상이면서 {{metric}}가 {{name}}의 1/5 이하인 시·군을 고릅니다.',
         q3Title: '내 취향이면, 어디가 맞을까?',
@@ -661,7 +735,6 @@ export default {
       },
       visitorsWeek: '주간 방문 {{n}}',
       metricName: '방문자',
-      source: '한국관광 데이터랩 · 외지인+외국인 방문자 ({{ym}} 기준)',
       sourceNoYm: '한국관광 데이터랩 · 외지인+외국인 방문자 기준',
       unavailable: '방문자 통계를 불러오지 못했어요. 잠시 후 다시 열어 주세요.',
       placeQuietRank: '한적한 순 {{rank}}위 / {{total}}',
@@ -718,12 +791,13 @@ export default {
         reset: '조건 초기화',
         keyword: '검색어',
         keywordPlaceholder: '검색어를 입력하세요',
-        search: '검색하기',
+        search: '바로 만들기',
         generating: '코스 만드는 중…',
-        infoTitle: '전통문화 여행, 이제 데이터로 쉽고 가까이',
+        infoTitle: '코스 만들기',
         infoBody:
           '쉼(休)마루는 경상북도의 전통문화 공간을 누구나 쉽고 편리하게 만날 수 있도록 돕는 서비스입니다. 한옥·서원·사찰·전통체험·향토시장·축제를 거점·기간·취향으로 묶어 하나의 코스로 설계합니다.',
-        makeCourse: '코스 만들러 가기',
+        makeCourse: '코스 만들기',
+        hiddenTag: '{{regions}} · 한적 지수 상위',
         statCourses: '큐레이션 코스',
         statSigungu: '경북 시·군',
         statCategories: '전통문화 카테고리',
@@ -738,7 +812,7 @@ export default {
         mediaTemplestayDesc: '사찰에서 머무는\n체류형 프로그램',
         mediaSigungu: '시·군',
         mediaSigunguDesc: '경상북도를 이루는\n기초자치단체',
-        popular: '인기 코스',
+        popular: '추천 코스',
         themeTitle: '취향 따라 고르는 경북 전통문화 코스',
         festivalTitle: '축제 · 행사',
         festivalAll: '축제 전체 {{n}}건',

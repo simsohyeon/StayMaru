@@ -25,6 +25,12 @@ import {
   courseUrl,
   TASTE_PROFILE,
   ULLEUNG_CODE,
+  SURGE_MIN,
+  weekendRatio,
+  weekendSurge,
+  foreignShare,
+  topForeign,
+  changePct,
 } from '@/lib/nowGyeongbuk'
 import type { CategoryId, Festival, Lang } from '@/types/domain'
 
@@ -39,6 +45,10 @@ type TasteKey = keyof typeof TASTE_PROFILE
 const TASTES: TasteKey[] = ['hanok', 'seowon', 'templestay', 'festival']
 /** Q2 "결"을 정할 때 보는 카테고리 — 템플스테이는 경북 전체 20곳으로 얇아 제외. */
 const CHARACTER_CATS: CategoryId[] = ['hanok', 'seowon', 'temple']
+/** 주말 날씨를 확인하는 한적 후보 수 — 추천 3곳은 이 안에서만 나온다. */
+const RAIN_POOL = 12
+/** 이 강수확률(%) 이상이면 비 예보로 본다 — lib 의 pickQuietRegions 기본값과 같다. */
+const RAIN_MAX = 60
 
 /**
  * 동시 호출 제한 실행기 — 시·군 22곳 × 카테고리 건수 조회를 한 번에 쏘면 TourAPI 프록시가 500 을 돌려준다.
@@ -66,7 +76,6 @@ async function countWithRetry(p: { lang: Lang; sigunguCode: number; category: Ca
 interface Props {
   visits: RegionVisit[]
   /** 방문자 통계의 기준 연월(YYYYMM) — 출처 표기용 */
-  baseYm?: string
   lang: Lang
   /** 지표 포맷 — "주간 방문 30만" */
   fmtMetric: (v: number) => string
@@ -78,7 +87,6 @@ interface Props {
 
 export default function NowGyeongbuk({
   visits,
-  baseYm,
   lang,
   fmtMetric,
   fmtMetricShort,
@@ -89,6 +97,14 @@ export default function NowGyeongbuk({
   const weekend = useMemo(() => upcomingWeekend(), [])
   const name = (code: number) => findSigungu(code)?.[lang] ?? String(code)
   const catLabel = (c: CategoryId) => CATEGORY_MAP[c].label[lang]
+  const signed = (p: number) => `${p > 0 ? '+' : ''}${p}%`
+  /** 작년 비교의 달 이름 — 통계는 두 달 늦게 나오므로, 지금과 같은 달의 작년 값으로 계절을 맞춘다. */
+  const monthName = useMemo(
+    () => new Intl.DateTimeFormat(lang === 'zh' ? 'zh-CN' : lang, { month: 'long' }).format(new Date()),
+    [lang],
+  )
+  const surge = useMemo(() => weekendSurge(visits), [visits])
+  const foreignTop = useMemo(() => topForeign(visits), [visits])
 
   // ── 축제(주말 겹침) ──
   const [festivals, setFestivals] = useState<Festival[]>([])
@@ -112,10 +128,11 @@ export default function NowGyeongbuk({
     [weekendFestivals],
   )
 
-  // ── 강수확률 — 한적 후보 상위 6곳 + Q2 대상만 (22곳 전부 부르지 않는다) ──
+  // ── 강수확률 — 한적 후보 상위 RAIN_POOL 곳만 (22곳 전부 부르지 않는다). 추천은 이 안에서만 고른다 ──
   // 출처(forecast/climatology)를 같이 들고 있어야 한다 — 주말이 단기예보 범위(약 3일) 밖인
   // 일·월·화·수에는 전부 평년값이 오는데, 그걸 예보인 양 보여 주면 안 된다.
-  const [rainByRegion, setRainByRegion] = useState<Map<number, { pct: number; source: WeatherHint['source'] }>>(
+  // null = 조회했지만 못 받음(다시 부르지 않는다).
+  const [rainByRegion, setRainByRegion] = useState<Map<number, { pct: number; source: WeatherHint['source'] } | null>>(
     new Map(),
   )
   /*
@@ -130,7 +147,7 @@ export default function NowGyeongbuk({
     const asc = [...visits].sort((a, b) => a.visitors - b.visitors)
     return asc
       .filter((v) => v.sigunguCode !== ULLEUNG_CODE && !festivalRegions.has(v.sigunguCode))
-      .slice(0, 6)
+      .slice(0, RAIN_POOL)
       .map((v) => v.sigunguCode)
   }, [visits, festivalRegions])
   useEffect(() => {
@@ -141,6 +158,7 @@ export default function NowGyeongbuk({
       missing.map((c) =>
         fetchRainChance(c, rainDate).then(
           (w) => [c, { pct: Math.round(w.rainChance * 100), source: w.source }] as const,
+          () => [c, null] as const,
         ),
       ),
     ).then((pairs) => {
@@ -160,6 +178,13 @@ export default function NowGyeongbuk({
 
   // ── 카테고리별 시·군 장소 수 (탭·대안 공용, 카테고리 단위 캐시) ──
   const [counts, setCounts] = useState<Partial<Record<CategoryId, Map<number, number>>>>({})
+  /** 장소 수 조회 실패 — 카테고리 id, 또는 Q2 대상은 `t${시군코드}`. '불러오는 중'으로 남겨 두지 않기 위해 따로 든다. */
+  const [countFail, setCountFail] = useState<Set<string>>(new Set())
+  const festCounts = useMemo(() => {
+    const m = new Map<number, number>()
+    for (const f of weekendFestivals) if (f.sigunguCode) m.set(f.sigunguCode, (m.get(f.sigunguCode) ?? 0) + 1)
+    return m
+  }, [weekendFestivals])
   const loadCounts = (cat: CategoryId) => {
     if (counts[cat]) return
     const done = (m: Map<number, number>) => setCounts((cur) => (cur[cat] ? cur : { ...cur, [cat]: m }))
@@ -171,15 +196,15 @@ export default function NowGyeongbuk({
       })
       return
     }
-    if (cat === 'festival') {
-      const m = new Map<number, number>()
-      for (const f of weekendFestivals) if (f.sigunguCode) m.set(f.sigunguCode, (m.get(f.sigunguCode) ?? 0) + 1)
-      done(m)
-      return
-    }
+    if (cat === 'festival') return // 축제는 아래 festCounts — 축제 목록이 늦게 와도 따라오게 캐시하지 않는다
     void runPool(SIGUNGUS, (sg) =>
       countWithRetry({ lang, sigunguCode: sg.code, category: cat }).then((n) => [sg.code, n] as const),
-    ).then((pairs) => done(new Map(pairs.filter((p): p is readonly [number, number] => p[1] !== undefined))))
+    ).then((pairs) => {
+      const ok = pairs.filter((p): p is readonly [number, number] => p[1] !== undefined)
+      // 대부분 못 받았으면 순위를 내지 않는다(받은 몇 곳만으로 매긴 순위는 틀린 답이다).
+      if (ok.length < SIGUNGUS.length / 2) setCountFail((cur) => new Set(cur).add(cat))
+      else done(new Map(ok))
+    })
   }
 
   // ── Q1 ──
@@ -190,13 +215,34 @@ export default function NowGyeongbuk({
    */
   const rainForecast = useMemo(() => {
     const m = new Map<number, number>()
-    for (const [code, r] of rainByRegion) if (r.source === 'forecast') m.set(code, r.pct)
+    for (const [code, r] of rainByRegion) if (r?.source === 'forecast') m.set(code, r.pct)
     return m
   }, [rainByRegion])
+  /*
+   * 날씨를 확인한 후보 안에서만 고른다. 예전엔 상위 6곳만 날씨를 보고 전체에서 골라서,
+   * 6곳이 다 비 예보면 날씨를 모르는 7위 이하가 '조용해요'로 추천됐다(그 카드의 날씨는 '—').
+   */
+  const rainReady = rainTargets.every((c) => rainByRegion.has(c))
   const quietPicks = useMemo(
-    () => pickQuietRegions({ visits, festivalRegions, rainByRegion: rainForecast }),
-    [visits, festivalRegions, rainForecast],
+    () =>
+      rainReady
+        ? pickQuietRegions({ visits: visits.filter((v) => rainTargets.includes(v.sigunguCode)), festivalRegions, rainByRegion: rainForecast })
+        : [],
+    [visits, rainTargets, rainReady, festivalRegions, rainForecast],
   )
+  const isRainy = (code: number) => (rainForecast.get(code) ?? 0) >= RAIN_MAX
+  /** 추천된 곳 가운데 비 예보인 곳이 있다 = 비를 피해 고를 수 없었다. */
+  const rainWide = quietPicks.some((v) => isRainy(v.sigunguCode))
+  /** 추천보다 한적하지만 비 예보라 뺀 곳 — 왜 1위가 추천에 없는지 밝힌다. */
+  const skippedForRain = useMemo(() => {
+    const last = quietPicks.at(-1)
+    if (!last || rainWide) return []
+    return visits
+      .filter((v) => rainTargets.includes(v.sigunguCode) && v.visitors < last.visitors && isRainy(v.sigunguCode) && !quietPicks.includes(v))
+      .sort((a, b) => a.visitors - b.visitors)
+      .slice(0, 3)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quietPicks, rainWide, visits, rainTargets, rainForecast])
   const busiest = useMemo(() => busiestRegions(visits, 2), [visits])
   const maxV = busiest[0]?.visitors ?? 0
   const festNames = useMemo(
@@ -232,8 +278,11 @@ export default function NowGyeongbuk({
     ).then((pairs) => {
       if (cancelled) return
       const defined = pairs.filter((p): p is readonly [CategoryId, number] => p[1] !== undefined)
-      // 셋 다 실패면 다음 렌더에서 다시 시도할 수 있게 비워 둔다
-      if (defined.length === 0) return
+      // 하나라도 못 받으면 '결'을 정하지 않는다 — 받은 것만으로 고르면 조회 한도 소진 시 캐시에 남은 카테고리가 그 지역의 결로 둔갑한다.
+      if (defined.length < CHARACTER_CATS.length) {
+        setCountFail((cur) => new Set(cur).add(`t${targetCode}`))
+        return
+      }
       setTargetCounts((cur) => ({ ...cur, [targetCode]: Object.fromEntries(defined) }))
     })
     return () => {
@@ -259,10 +308,11 @@ export default function NowGyeongbuk({
   useEffect(() => {
     loadCounts(tab)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, weekendFestivals.length])
+  }, [tab])
+  const tabCounts = tab === 'festival' ? festCounts : counts[tab]
   const rows = useMemo(
-    () => (counts[tab] ? tasteRanking(counts[tab]!, visits, { minPlaces: tab === 'templestay' || tab === 'festival' ? 1 : 5 }).slice(0, 8) : []),
-    [counts, tab, visits],
+    () => (tabCounts ? tasteRanking(tabCounts, visits, { minPlaces: tab === 'templestay' || tab === 'festival' ? 1 : 5 }).slice(0, 8) : []),
+    [tabCounts, tab, visits],
   )
   const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0)
   const levelWord = (lv: number) => t(`insights.now.busy${lv}`)
@@ -275,9 +325,7 @@ export default function NowGyeongbuk({
     <>
       {/* 출처 — 화면의 모든 순위·막대가 무엇으로 매겨졌는지 먼저 밝힌다. */}
       <p className="now__source">
-        {baseYm
-          ? t('insights.source', { ym: `${baseYm.slice(0, 4)}.${baseYm.slice(4, 6)}` })
-          : t('insights.sourceNoYm')}
+        {t('insights.sourceNoYm')}
       </p>
 
       {/* ── Q1 ── */}
@@ -287,6 +335,7 @@ export default function NowGyeongbuk({
             {t('insights.now.q1Title')}
           </h2>
         </div>
+        {!rainReady && <p className="now__empty">{t('insights.now.loading')}</p>}
         {quietPicks.length > 0 && busiest.length > 0 && (
           <p className="now__answer">
             {/* 문장마다 한 줄 — 중간에서 끊기지 않게 각각 블록으로 둔다 */}
@@ -300,6 +349,15 @@ export default function NowGyeongbuk({
                 components={{ 2: <span className="now__busy" /> }}
               />
             </span>
+            {rainWide && <span className="now__answer-note">{t('insights.now.answerRainWide')}</span>}
+            {skippedForRain.length > 0 && (
+              <span className="now__answer-note">
+                {t('insights.now.answerSkippedRain', {
+                  names: joinNames(skippedForRain.map((v) => v.sigunguCode), '·'),
+                  j: ko ? josa(name(skippedForRain.at(-1)!.sigunguCode), '은', '는') : '',
+                })}
+              </span>
+            )}
           </p>
         )}
         <div className="now__cards">
@@ -307,6 +365,8 @@ export default function NowGyeongbuk({
             const rank = quietRankOf(visits, v.sigunguCode) ?? 0
             const rain = rainByRegion.get(v.sigunguCode)
             const nFest = weekendFestivals.filter((f) => f.sigunguCode === v.sigunguCode).length
+            const wr = weekendRatio(v)
+            const trend = changePct(v.visitors, v.prevVisitors)
             return (
               <article key={v.sigunguCode} className="now-card">
                 <div className="now-card__top">
@@ -329,7 +389,7 @@ export default function NowGyeongbuk({
                 <ul className="now-card__facts">
                   <li>
                     <b>{t('insights.now.weather')}</b>
-                    {rain === undefined
+                    {!rain
                       ? '—'
                       : rain.source === 'forecast'
                         ? t('insights.now.rain', { n: rain.pct })
@@ -341,15 +401,71 @@ export default function NowGyeongbuk({
                     <b>{t('insights.now.festivalOverlap')}</b>
                     {nFest === 0 ? t('insights.now.none') : t('insights.now.festivalCount', { n: nFest })}
                   </li>
+                  {wr !== undefined && (
+                    <li>
+                      <b>{t('insights.now.weekendLabel')}</b>
+                      {wr > 0.9 && wr < 1.1 ? t('insights.now.weekendSame') : t('insights.now.weekendX', { n: wr })}
+                    </li>
+                  )}
+                  {trend !== undefined && (
+                    <li>
+                      <b>{t('insights.now.trendLabel')}</b>
+                      {t('insights.now.trendVal', { pct: signed(trend) })}
+                    </li>
+                  )}
+                  {v.lastYearVisitors !== undefined && (
+                    <li>
+                      <b>{t('insights.now.lastYearLabel', { month: monthName })}</b>
+                      {fmtMetric(v.lastYearVisitors)}
+                    </li>
+                  )}
                 </ul>
                 <Link to={courseUrl('hidden_gb', [v.sigunguCode])} className="now-cta">
-                  <span>{t('insights.now.makeCourse', { name: name(v.sigunguCode) })}</span>
+                  <span>{t('insights.now.makeCourse', { name: name(v.sigunguCode), ro: josa(name(v.sigunguCode), '으로', '로') })}</span>
                   <span aria-hidden>→</span>
                 </Link>
               </article>
             )
           })}
         </div>
+        {/* 요일·국적으로 본 같은 통계 — 외국어 화면에서는 외국인 쪽을 먼저 둔다. */}
+        {(surge.length > 0 || foreignTop.length > 0) && (
+          <div className={clsx('now__grid2 now__grid2--even', lang !== 'ko' && 'now__grid2--flip')}>
+            {surge.length > 0 && (
+              <div className="now-panel">
+                <h3 className="now-panel__title">{t('insights.now.surgeTitle')}</h3>
+                <p className="now-panel__note now-panel__note--muted">{t('insights.now.surgeHint')}</p>
+                <ul className="now-list">
+                  {surge.map(({ visit, ratio }) => (
+                    <li key={visit.sigunguCode}>
+                      <span className="now-list__nm">{name(visit.sigunguCode)}</span>
+                      <span>
+                        <b>{t('insights.now.surgeX', { n: ratio })}</b> ·{' '}
+                        {t('insights.now.weekdayDaily', { n: fmtMetricShort(visit.weekdayAvg ?? 0) })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {foreignTop.length > 0 && (
+              <div className="now-panel">
+                <h3 className="now-panel__title">{t('insights.now.foreignTitle')}</h3>
+                <p className="now-panel__note now-panel__note--muted">{t('insights.now.foreignHint')}</p>
+                <ul className="now-list now-list--plain">
+                  {foreignTop.map((v) => (
+                    <li key={v.sigunguCode}>
+                      <span className="now-list__nm">{name(v.sigunguCode)}</span>
+                      <span>
+                        <b>{fmtMetricShort(v.foreign ?? 0)}</b> · {t('insights.now.foreignShare', { pct: foreignShare(v) })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* ── Q2 ── */}
@@ -373,6 +489,22 @@ export default function NowGyeongbuk({
                 {name(c.sigunguCode)} <span className="now-chip__n">{fmtMetricShort(c.visitors)}</span>
               </button>
             ))}
+            {/* 상위 5곳 밖의 시·군도 고를 수 있게 — 나머지 전부. */}
+            <select
+              className="now-select"
+              aria-label={t('insights.now.pickOther')}
+              value={chips.some((c) => c.sigunguCode === targetCode) ? '' : targetCode}
+              onChange={(e) => e.target.value && setTarget(Number(e.target.value))}
+            >
+              <option value="">{t('insights.now.pickOther')}</option>
+              {visits
+                .filter((v) => !chips.some((c) => c.sigunguCode === v.sigunguCode))
+                .map((v) => (
+                  <option key={v.sigunguCode} value={v.sigunguCode}>
+                    {name(v.sigunguCode)}
+                  </option>
+                ))}
+            </select>
           </div>
           <div className="now__grid2">
             <div className="now-panel">
@@ -391,7 +523,23 @@ export default function NowGyeongbuk({
                   <i key={i} className={i <= targetLevel ? 'is-on' : undefined} />
                 ))}
               </div>
+              {targetVisit.weekendAvg !== undefined && targetVisit.weekdayAvg !== undefined && (
+                <p className="now-panel__note">
+                  {t((weekendRatio(targetVisit) ?? 0) >= SURGE_MIN ? 'insights.now.weekdayTip' : 'insights.now.weekdayFlat', {
+                    we: fmtMetricShort(targetVisit.weekendAvg),
+                    wd: fmtMetricShort(targetVisit.weekdayAvg),
+                  })}
+                </p>
+              )}
               <div className="now-badges">
+                {changePct(targetVisit.visitors, targetVisit.prevVisitors) !== undefined && (
+                  <span className="now-bd">
+                    {t('insights.now.trendVal', { pct: signed(changePct(targetVisit.visitors, targetVisit.prevVisitors)!) })}
+                  </span>
+                )}
+                {foreignShare(targetVisit) !== undefined && (
+                  <span className="now-bd">{t('insights.now.bdForeign', { pct: foreignShare(targetVisit) })}</span>
+                )}
                 {targetFestivals.length === 0 ? (
                   <span className="now-bd now-bd--ok">{t('insights.now.noFest')}</span>
                 ) : (
@@ -410,7 +558,8 @@ export default function NowGyeongbuk({
                 to={targetCurated ? `/?curated=${targetCurated.id}` : courseUrl('known_gb', [targetCode])}
                 className="now-cta now-cta--ink"
               >
-                <span>{t('insights.now.stillGo', { name: name(targetCode) })}</span>
+                {/* 한적한 곳을 골랐으면 "그래도"가 어색하다 */}
+                <span>{t(targetLevel <= 2 ? 'insights.now.makeCourse' : 'insights.now.stillGo', { name: name(targetCode), ro: josa(name(targetCode), '으로', '로') })}</span>
                 <span aria-hidden>→</span>
               </Link>
             </div>
@@ -434,12 +583,14 @@ export default function NowGyeongbuk({
                           components={{ 1: <b /> }}
                         />
                       </span>
-                      <span className="now-alt__go">{t('insights.now.altGo', { name: name(a.sigunguCode) })}</span>
+                      <span className="now-alt__go">{t('insights.now.altGo', { name: name(a.sigunguCode), ro: josa(name(a.sigunguCode), '으로', '로') })}</span>
                     </Link>
                   ))}
                 </div>
               ) : bestCat && counts[bestCat] ? (
                 <p className="now__empty">{t('insights.now.altNone', { name: name(targetCode), cat: catLabel(bestCat) })}</p>
+              ) : countFail.has(`t${targetCode}`) || (bestCat && countFail.has(bestCat)) ? (
+                <p className="now__empty">{t('insights.now.countFail')}</p>
               ) : (
                 <p className="now__empty">{t('insights.now.loading')}</p>
               )}
@@ -509,7 +660,13 @@ export default function NowGyeongbuk({
             })}
           </div>
         ) : (
-          <p className="now__empty">{t('insights.now.q3Empty')}</p>
+          <p className="now__empty">
+            {tab === 'festival'
+              ? t('insights.now.q3NoFest')
+              : countFail.has(tab)
+                ? t('insights.now.countFail')
+                : t('insights.now.q3Empty')}
+          </p>
         )}
       </section>
     </>

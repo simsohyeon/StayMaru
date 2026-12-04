@@ -12,6 +12,7 @@ import { ChevronRightIcon, TrashIcon } from '@/components/icons'
 import { useFavorites } from '@/stores/favorites'
 import { useCourses } from '@/stores/courses'
 import { useSettings } from '@/stores/settings'
+import { translatedFestivalName } from '@/lib/festivalStd'
 import { formatDuration } from '@/lib/duration'
 import { useToasts } from '@/stores/toasts'
 import { askConfirm } from '@/stores/confirm'
@@ -33,6 +34,7 @@ export default function MyTrip() {
   const places = useFavorites((s) => s.places)
   const festivals = useFavorites((s) => s.festivals)
   const saved = useCourses((s) => s.saved)
+  const draft = useCourses((s) => s.draft)
   const setCurrent = useCourses((s) => s.setCurrent)
   const removeCourse = useCourses((s) => s.remove)
   const pushToast = useToasts((s) => s.show)
@@ -64,7 +66,7 @@ export default function MyTrip() {
   const upcoming = festivals.filter((f) => f.eventStartDate > today).length
   const lastSaved = saved[0]?.createdAt ? new Date(saved[0].createdAt).toLocaleDateString(lang) : ''
 
-  const empty = places.length === 0 && festivals.length === 0 && saved.length === 0
+  const empty = places.length === 0 && festivals.length === 0 && saved.length === 0 && !draft
 
   return (
     <div className="page khs-page">
@@ -151,7 +153,10 @@ export default function MyTrip() {
                           </div>
                           <div className="favorites__fest-info">
                             <CategoryBadge category="festival" lang={lang} />
-                            <div className="card-subtitle favorites__fest-name">{f.name}</div>
+                            <div className="card-subtitle favorites__fest-name">
+                      {translatedFestivalName(f.name, lang) ?? f.name}
+                      {translatedFestivalName(f.name, lang) && <span className="fest-official" lang="ko">{f.name}</span>}
+                    </div>
                             <p className="favorites__fest-dates">{prettyYmd(f.eventStartDate)} ~ {prettyYmd(f.eventEndDate)}</p>
                           </div>
                         </li>
@@ -159,6 +164,35 @@ export default function MyTrip() {
                     </ul>
                   ))}
               </section>
+
+              {/* 임시 보관 — 저장하지 않은 마지막 코스 1건. 저장 코스 목록·건수에는 넣지 않는다. */}
+              {draft && (
+                <section className="my__section" data-testid="my-draft">
+                  <div className="my__section-head">
+                    <h2>{t('my.draftTitle')}</h2>
+                  </div>
+                  <ul className="my__courses">
+                    <li className="my__course-row">
+                      <button
+                        type="button"
+                        className="my__course"
+                        onClick={() => {
+                          setCurrent(draft)
+                          nav('/course')
+                        }}
+                      >
+                        <span className="my__course-body">
+                          <span className="card-subtitle my__course-title">{draft.title}</span>
+                          <span className="my__course-meta">{t('my.draftHint')}</span>
+                        </span>
+                        <span className="my__course-open" aria-hidden>
+                          <ChevronRightIcon width={20} height={20} />
+                        </span>
+                      </button>
+                    </li>
+                  </ul>
+                </section>
+              )}
 
               <section className="my__section">
                 <div className="my__section-head">

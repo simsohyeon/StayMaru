@@ -29,6 +29,7 @@ import { useFavorites } from '@/stores/favorites'
 import { useCollab } from '@/stores/collab'
 import { recomputeCourse, reoptimizeCourse } from '@/lib/courseEngine'
 import { toast } from '@/stores/toasts'
+import { formatDuration } from '@/lib/duration'
 import type { CollabContributor, CourseItem } from '@/types/domain'
 
 export default function CourseEdit() {
@@ -37,7 +38,7 @@ export default function CourseEdit() {
   const lang = useSettings((s) => s.lang)
   const course = useCourses((s) => s.current)
   const setCurrent = useCourses((s) => s.setCurrent)
-  const save = useCourses((s) => s.save)
+  const touch = useCourses((s) => s.touch)
   const favPlaces = useFavorites((s) => s.places)
   const meId = useCollab((s) => s.me.id)
   const publish = useCollab((s) => s.publish)
@@ -122,7 +123,7 @@ export default function CourseEdit() {
     if (!course) return
     const updated = recomputeCourse({ ...course, title, items })
     setCurrent(updated)
-    save(updated)
+    touch(updated)
     publish(updated) // 협업 중이면 서버에 반영(아니면 no-op)
     nav('/course')
   }
@@ -148,8 +149,7 @@ export default function CourseEdit() {
         <div className="course-edit__toolbar">
           <p className="course-edit__hint">
             {t('course.reorderHint')} · {recomputed?.totalDistanceKm}
-            {t('course.km')} · {recomputed?.estimatedTravelMinutes}
-            {t('course.min')}
+            {t('course.km')} · {formatDuration(recomputed?.estimatedTravelMinutes ?? 0, t)}
           </p>
           {items.length >= 3 && (
             <button

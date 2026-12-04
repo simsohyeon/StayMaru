@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import clsx from 'clsx'
+import { askConfirm } from '@/stores/confirm'
 import {
   DndContext,
   KeyboardSensor,
@@ -19,14 +20,14 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useCourses } from '@/stores/courses'
+import { MAX_SAVED, useCourses } from '@/stores/courses'
 import { useSettings } from '@/stores/settings'
 import { useFavorites } from '@/stores/favorites'
 import { PROFILE_LABELS } from '@/constants/categories'
 import TopBar from '@/components/TopBar'
 import KhsPageHeader from '@/components/khs/KhsPageHeader'
 import CategoryBadge from '@/components/CategoryBadge'
-import { CarIcon, TransitIcon, PencilIcon, RouteIcon, CheckIcon, HandshakeIcon, SparkleIcon, MapIcon, DocumentIcon, FestivalIcon, HeartIcon, CloseIcon, MobileIcon, ShareIcon } from '@/components/icons'
+import { CarIcon, TransitIcon, PencilIcon, RouteIcon, CheckIcon, HandshakeIcon, SparkleIcon, MapIcon, DocumentIcon, FestivalIcon, HeartIcon, CloseIcon, MobileIcon, ShareIcon, BookmarkIcon } from '@/components/icons'
 import KakaoMap from '@/components/KakaoMap'
 import Thumbnail from '@/components/Thumbnail'
 import AddToHomeDialog from '@/components/AddToHomeDialog'
@@ -34,16 +35,18 @@ import { encodeShare, shareOrCopy, toastForShareResult } from '@/lib/share'
 import { recomputeCourse, reoptimizeCourse, toggleVote } from '@/lib/courseEngine'
 import { formatDuration } from '@/lib/duration'
 import { useCollab } from '@/stores/collab'
+import CollabStart from '@/components/CollabStart'
 import CollabPanel from '@/components/CollabPanel'
 import { useToasts } from '@/stores/toasts'
-import type { CollabContributor, Course, CourseItem } from '@/types/domain'
-import { calcSlowIndex, gemNamesOf } from '@/lib/slowIndex'
-import { splitIntoDays } from '@/lib/itinerary'
+import type { Place, CollabContributor, Course, CourseItem } from '@/types/domain'
+import { CATEGORY_STAY_MINUTES, calcSlowIndex, gemNamesOf } from '@/lib/slowIndex'
+import { estimateMinutes } from '@/lib/geo'
+import { loadVisitorBoost } from '@/api/bigdata'
+import { daysOf, mealOptions, splitIntoDays } from '@/lib/itinerary'
 import { renderCourseCardBlob } from '@/lib/courseCard'
 import {
   segmentCarMinutes,
   segmentTransitMinutes,
-  totalCarMinutes,
 } from '@/lib/travelTime'
 
 export default function CourseResult() {
@@ -52,6 +55,8 @@ export default function CourseResult() {
   const lang = useSettings((s) => s.lang)
   const course = useCourses((s) => s.current)
   const save = useCourses((s) => s.save)
+  const touch = useCourses((s) => s.touch)
+  const isSaved = useCourses((s) => !!s.current && s.saved.some((x) => x.id === s.current!.id))
   const setCurrent = useCourses((s) => s.setCurrent)
   const pushToast = useToasts((s) => s.show)
   const meId = useCollab((s) => s.me.id)
@@ -71,6 +76,7 @@ export default function CourseResult() {
   const [dayFilter, setDayFilter] = useState<number | null>(null)
   // course 는 이 시점에 아직 undefined 일 수 있다(아래에서 빈 화면으로 분기).
   const dayPlans = useMemo(() => (course ? splitIntoDays(course) : []), [course])
+  const meals = useMemo(() => (course ? mealOptions(course, dayPlans) : new Map()), [course, dayPlans])
   const mapCourse = useMemo(() => {
     if (!course || dayFilter === null) return course
     const dp = dayPlans.find((d) => d.day === dayFilter)
@@ -94,7 +100,7 @@ export default function CourseResult() {
     if (!course) return
     const updated = toggleVote(course, placeId, meId)
     setCurrent(updated)
-    save(updated)
+    touch(updated)
     publish(updated)
   }
 
@@ -245,7 +251,11 @@ export default function CourseResult() {
         footer: t('course.slow.eyebrow'),
       })
       const file = new File([blob], 'shimmaru-course.png', { type: 'image/png' })
-      if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+      if (
+        window.matchMedia('(pointer: coarse)').matches &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
         await navigator.share({ files: [file], title: course.title })
       } else {
         const url = URL.createObjectURL(blob)
@@ -269,7 +279,7 @@ export default function CourseResult() {
   function applyCourse(next: Course) {
     const r = recomputeCourse(next)
     setCurrent(r)
-    save(r)
+    touch(r)
     publish(r)
   }
 
@@ -335,7 +345,7 @@ export default function CourseResult() {
       }),
     })
     setCurrent(opt)
-    save(opt)
+    touch(opt)
     publish(opt)
     pushToast(t('collab.reoptimized', { km: opt.totalDistanceKm }), { type: 'success' })
   }
@@ -406,7 +416,7 @@ export default function CourseResult() {
               </div>
               <div className="cr-head__stat">
                 <dt>{t('course.byCar')}</dt>
-                <dd>{formatDuration(totalCarMinutes(course.items.map((it) => it.distanceFromPrevKm)), t)}</dd>
+                <dd>{formatDuration(course.estimatedTravelMinutes, t)}</dd>
               </div>
               <div className="cr-head__stat">
                 <dt>{t('course.visited')}</dt>
@@ -432,6 +442,24 @@ export default function CourseResult() {
                 title={t('course.share')}
               >
                 <ShareIcon width={18} height={18} />
+              </button>
+              {/* 저장 — 눌러야 내 여행에 들어간다. 저장 전에는 이 기기에 임시 보관만 된다. */}
+              <button
+                type="button"
+                className={clsx('cr-head__save', isSaved && 'cr-head__save--saved')}
+                disabled={isSaved}
+                onClick={() => {
+                  if (save(course)) return pushToast(t('course.savedToast'), { type: 'success' })
+                  // 상한 — 저장하지 않고 코스는 화면에 그대로 둔다.
+                  void askConfirm({
+                    message: t('course.saveLimit', { max: MAX_SAVED }),
+                    confirmLabel: t('course.saveLimitGo'),
+                    cancelLabel: t('common.close'),
+                  }).then((go) => go && nav('/my'))
+                }}
+              >
+                <BookmarkIcon width={16} height={16} aria-hidden />
+                {isSaved ? t('course.saved') : t('course.save')}
               </button>
             </div>
           </div>
@@ -489,11 +517,18 @@ export default function CourseResult() {
                       <Fragment key={dp.day}>
                         {multiDay && (
                           <li className="cr-day" aria-label={`DAY ${dp.day}`}>
-                            <span className="cr-day__label">DAY {dp.day}</span>
+                            <span className="cr-day__label">
+                              DAY {dp.day}
+                              {course.dateRange && ` · ${dayDateLabel(course.dateRange.start, dp.day, lang)}`}
+                            </span>
                             <span className="cr-day__meta">
                               {dp.items.length}
                               {t('course.visitedUnit')} · {dp.distanceKm}
-                              {t('course.km')}
+                              {t('course.km')} ·{' '}
+                              {t('course.dayTime', {
+                                travel: formatDuration(dp.items.reduce((a, it) => a + estimateMinutes(it.distanceFromPrevKm), 0), t),
+                                stay: formatDuration(dp.items.reduce((a, it) => a + (CATEGORY_STAY_MINUTES[it.place.category] ?? 60), 0), t),
+                              })}
                             </span>
                             <span className="cr-day__rule" aria-hidden />
                           </li>
@@ -517,12 +552,37 @@ export default function CourseResult() {
                             />
                           )
                         })}
+                        {/* 식사 후보 — 그날 동선에서 가까운 맛집. 방문지가 아니라 참고용이라 번호·거리 합계에 넣지 않는다. */}
+                        {meals.get(dp.day) && (
+                          <li className="cr-meal">
+                            <span className="cr-meal__label">{t('course.mealTitle')}</span>
+                            {meals.get(dp.day)!.map((m: { place: Place; km: number; near: string }) => (
+                              <button
+                                key={m.place.id}
+                                type="button"
+                                className="cr-meal__item"
+                                onClick={() => nav(`/place/${m.place.id}`, { state: { place: m.place } })}
+                              >
+                                <b>{m.place.name}</b>
+                                <span>{t('course.mealNear', { name: m.near, km: m.km })}</span>
+                              </button>
+                            ))}
+                          </li>
+                        )}
                       </Fragment>
                     ))
                   })()}
                 </ol>
               </SortableContext>
             </DndContext>
+
+            {!isSaved && <p className="cr-note print-hide">{t('course.unsavedNote')}</p>}
+            {/* 일정의 불확실성 — 시간은 추정이고 운영시간은 반영되지 않았다는 사실을 숨기지 않는다. */}
+            <p className="cr-note">{t('course.estimateNote')}</p>
+            {dayPlans.length > 1 &&
+              (dayPlans.length < daysOf(course.duration, course.dateRange) || dayPlans.some((d) => d.items.length < 2)) && (
+                <p className="cr-note cr-note--warn">{t('course.sparseNote')}</p>
+              )}
 
             {editMode && favPlaces.length > 0 && (
               <section className="surface-pane course-result__add print-hide">
@@ -555,6 +615,8 @@ export default function CourseResult() {
           {/* 협업은 PDF/인쇄에서 제외 — 코스 정보만 남긴다. */}
           <div className="print-hide course-result__pane">
             <CollabPanel course={course} shareUrl={shareUrl} />
+            {/* 빈 코스로 함께 시작 · 친구 코스 키로 참여 — 홈에서 옮겨 왔다. 이미 방에 있으면 위 패널로 충분하다. */}
+            {!course.collabCode && <CollabStart />}
           </div>
         </div>
 
@@ -706,12 +768,35 @@ function SortableRow({
  * Slow Travel Index 카드 — 쉼마루의 정체성을 시각화한다.
  * 머무름 지수와 한적 지수를 0~10 막대로 보여주고, 종합 라벨(쉼형/균형형/활동형)을 함께 노출.
  */
+/** n일차의 날짜 — "12. 12. (토)". 시간대 밀림을 피하려 로컬 자정으로 읽는다. */
+function dayDateLabel(startIso: string, day: number, lang: string): string {
+  const d = new Date(`${startIso}T00:00:00`)
+  d.setDate(d.getDate() + day - 1)
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat(lang, { month: 'numeric', day: 'numeric', weekday: 'short' }).format(d)
+}
+
 function SlowIndexCard({ course }: { course: import('@/types/domain').Course }) {
   const { t } = useTranslation()
   const lang = useSettings((s) => s.lang)
-  const idx = calcSlowIndex(course)
+  // 한적 축은 데이터랩 방문자 통계가 있어야 나온다. 통계는 코스를 '만들 때'만 불러와서, 저장 코스를 열거나
+  // 새로고침하면 한적 축이 사라지고 종합 점수가 달라졌다(6.5 균형형 → 9.6 쉼형). 화면에서도 직접 불러온다.
+  const [visitorsReady, setVisitorsReady] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    void loadVisitorBoost()
+      .catch(() => undefined)
+      .then(() => {
+        if (!cancelled) setVisitorsReady(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- visitorsReady: 통계가 모듈 캐시에 들어온 뒤 다시 계산
+  const idx = useMemo(() => calcSlowIndex(course), [course, visitorsReady])
   // 코스가 경유하는 "숨은 보석"(데이터랩 한적 상위 3) 시군 — 데이터 미로드면 빈 배열.
-  const gemNames = useMemo(() => gemNamesOf(course, lang), [course, lang])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const gemNames = useMemo(() => gemNamesOf(course, lang), [course, lang, visitorsReady])
   const labelTone: Record<typeof idx.label, string> = {
     slow: 'slow-index__label--slow',
     balanced: 'slow-index__label--balanced',

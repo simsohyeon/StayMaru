@@ -93,7 +93,8 @@ export default function Explore() {
     const inRegion = <T extends { sigunguCode?: number }>(xs: T[]) =>
       sigunguCode ? xs.filter((x) => x.sigunguCode === sigunguCode) : xs
     const jobs: Array<[CategoryId | 'all', Promise<number | undefined>]> = [
-      ['all', countPlaces({ lang, sigunguCode })],
+      // 전체 = 기본 목록과 같은 정의(맛집 제외) — 같은 조회를 쓰므로 탭 숫자와 목록 건수가 어긋나지 않는다.
+      ['all', searchPlaces({ lang, sigunguCode, culturalOnly: true, numOfRows: 1 }).then((r) => (r.error ? undefined : r.totalCount))],
       ...CATEGORIES.map((c): [CategoryId, Promise<number | undefined>] => {
         if (c.id === 'templestay') return [c.id, fetchTemples().then((xs) => inRegion(xs).length)]
         if (c.id === 'festival') {
@@ -264,6 +265,8 @@ export default function Explore() {
             sigunguCode,
             keyword: keyword.trim() || undefined,
             cat3: category === 'restaurant' ? cuisine : undefined,
+            // 기본 목록은 전통문화 장소만 — 맛집은 '맛집' 탭에서 본다.
+            culturalOnly: !category,
             lang,
             pageNo: clientSort ? 1 : pageNo,
             numOfRows: clientSort ? 100 : PAGE_SIZE,
@@ -325,12 +328,12 @@ export default function Explore() {
 
   // 필터/카테고리/지역/키워드 변경 시 1페이지로 리셋.
   // 첫 마운트 때는 URL 의 ?page=N 을 살리기 위해 reset 안 함.
-  const isFirstRender = useRef(true)
+  // 조건 값 자체를 비교한다 — '첫 실행 여부' 플래그는 StrictMode 의 이펙트 재실행에서 두 번째를 변경으로 오인해 ?page=N 을 1로 되돌린다.
+  const filterKey = JSON.stringify([category, sigunguCode, keyword, radius, cuisine, bigdataRec])
+  const lastFilterKey = useRef(filterKey)
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false
-      return
-    }
+    if (lastFilterKey.current === filterKey) return
+    lastFilterKey.current = filterKey
     setPageNo(1)
     syncPageParam(1)
   // eslint-disable-next-line react-hooks/exhaustive-deps

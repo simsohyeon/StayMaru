@@ -78,6 +78,15 @@ describe('pickQuietRegions', () => {
     })
     expect(picks.map((p) => p.sigunguCode)).toEqual([13, 3, 14])
   })
+  it('전부 비 예보면 추천을 비우지 않고 한적 순으로 채운다', () => {
+    const rainByRegion = new Map(V.map((v) => [v.sigunguCode, 70]))
+    expect(pickQuietRegions({ visits: V, rainByRegion }).map((p) => p.sigunguCode)).toEqual([13, 8, 21])
+  })
+  it('비 안 오는 곳이 모자라면 그만큼만 비 예보 시·군으로 채운다(한적 순 유지)', () => {
+    const rainByRegion = new Map(V.map((v) => [v.sigunguCode, v.sigunguCode === 3 ? 10 : 70]))
+    // 고령(3)만 맑음 → 고령 + 가장 한적한 비 예보 2곳(영양·봉화), 화면에는 한적 순으로
+    expect(pickQuietRegions({ visits: V, rainByRegion }).map((p) => p.sigunguCode)).toEqual([13, 8, 3])
+  })
   it('강수 정보가 없는 시·군은 제외하지 않는다', () => {
     const picks = pickQuietRegions({ visits: V, rainByRegion: new Map([[13, 10]]) })
     expect(picks[0].sigunguCode).toBe(13)
@@ -135,5 +144,38 @@ describe('courseUrl', () => {
   it('프로필과 시·군을 홈 ?gen= 쿼리로', () => {
     expect(courseUrl('hidden_gb', [13])).toBe('/?gen=hidden_gb&sigungu=13')
     expect(courseUrl('known_gb', [])).toBe('/?gen=known_gb')
+  })
+})
+
+describe('요일·국적·증감', () => {
+  it('데이터랩 행을 시·군별로 집계한다 — 현지인 제외, 주말·평일 하루 평균, 외국인 합계', async () => {
+    const { aggregateVisits } = await import('./visitorIndex')
+    const row = (d: string, wk: string, div: string, n: number) => ({ signguCode: '47130', daywkDivCd: wk, touDivCd: div, touNum: String(n), baseYmd: d })
+    const out = aggregateVisits([
+      row('20261009', '5', '1', 9999), // 현지인 — 제외
+      row('20261009', '5', '2', 100),
+      row('20261009', '5', '3', 20),
+      row('20261010', '6', '2', 300),
+      row('20261011', '7', '2', 500),
+      { signguCode: '11110', daywkDivCd: '6', touDivCd: '2', touNum: '777', baseYmd: '20261010' }, // 경북 밖
+    ])
+    expect(out).toEqual([{ sigunguCode: 2, visitors: 920, foreign: 20, weekendAvg: 400, weekdayAvg: 120 }])
+  })
+  it('주말 배수·외국인 비중·증감률', async () => {
+    const { weekendRatio, weekendSurge, foreignShare, topForeign, changePct } = await import('./nowGyeongbuk')
+    const a = { sigunguCode: 2, visitors: 1000, foreign: 62, weekendAvg: 190, weekdayAvg: 100 }
+    const b = { sigunguCode: 1, visitors: 500, foreign: 5, weekendAvg: 90, weekdayAvg: 100 }
+    expect(weekendRatio(a)).toBe(1.9)
+    expect(weekendRatio({ sigunguCode: 3, visitors: 1 })).toBeUndefined()
+    expect(weekendSurge([b, a]).map((x) => x.visit.sigunguCode)).toEqual([2])
+    expect(foreignShare(a)).toBe(6.2)
+    expect(topForeign([b, a]).map((v) => v.sigunguCode)).toEqual([2, 1])
+    expect(changePct(110, 100)).toBe(10)
+    expect(changePct(110, undefined)).toBeUndefined()
+  })
+  it('비교 달 — 기준월의 직전 달, 작년의 지금과 같은 달', async () => {
+    const { comparisonYms } = await import('./visitorIndex')
+    expect(comparisonYms('202610', new Date(2026, 11, 4))).toEqual({ prev: '202609', lastYear: '202512' })
+    expect(comparisonYms('202601', new Date(2026, 2, 4))).toEqual({ prev: '202512', lastYear: '202503' })
   })
 })

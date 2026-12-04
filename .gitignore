@@ -43,8 +43,6 @@ Thumbs.db
 서류/
 
 # AI 작업 환경 파일 — 로컬 전용
-.claude/
-CLAUDE.md
 agents/
 context/
 orchestration.md

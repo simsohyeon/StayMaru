@@ -17,8 +17,11 @@ export default function RouteError() {
     error instanceof Error &&
     /loading (chunk|css chunk|dynamically imported module)/i.test(error.message)
 
-  const title = isChunkError ? t('error.updatedTitle') : t('error.crashedTitle')
-  const desc = isChunkError ? t('error.updatedDesc') : t('error.crashedDesc')
+  // 없는 주소(404)는 고장이 아니다 — "일시적인 문제"·"다시 시도"로 안내하면 새로고침만 반복하게 된다.
+  const isNotFound = isRouteErrorResponse(error) && error.status === 404
+
+  const title = isNotFound ? t('error.notFoundTitle') : isChunkError ? t('error.updatedTitle') : t('error.crashedTitle')
+  const desc = isNotFound ? t('error.notFoundDesc') : isChunkError ? t('error.updatedDesc') : t('error.crashedDesc')
 
   if (import.meta.env.DEV) {
     // 개발 중에는 원인 파악을 위해 콘솔에 원본 에러를 남긴다.
@@ -33,10 +36,12 @@ export default function RouteError() {
       <h1 className="route-error__title">{title}</h1>
       <p className="route-error__desc">{desc}</p>
       <div className="route-error__actions">
-        <button type="button" onClick={() => window.location.reload()} className="btn-primary">
-          ↻ {t('common.retry')}
-        </button>
-        <button type="button" onClick={() => navigate('/')} className="btn-secondary">
+        {!isNotFound && (
+          <button type="button" onClick={() => window.location.reload()} className="btn-primary">
+            ↻ {t('common.retry')}
+          </button>
+        )}
+        <button type="button" onClick={() => navigate('/')} className={isNotFound ? 'btn-primary' : 'btn-secondary'}>
           {t('common.goHome')}
         </button>
       </div>

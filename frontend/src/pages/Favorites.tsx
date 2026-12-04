@@ -13,6 +13,7 @@ import { ChevronRightIcon, ShareIcon, TrashIcon } from '@/components/icons'
 import { useFavorites } from '@/stores/favorites'
 import { useCourses } from '@/stores/courses'
 import { useSettings } from '@/stores/settings'
+import { translatedFestivalName } from '@/lib/festivalStd'
 import { formatDuration } from '@/lib/duration'
 import { generateCourse } from '@/lib/courseEngine'
 import type { TripDuration } from '@/types/domain'
@@ -176,7 +177,10 @@ export default function Favorites() {
                   </div>
                   <div className="favorites__fest-info">
                     <CategoryBadge category="festival" lang={lang} />
-                    <div className="card-subtitle favorites__fest-name">{f.name}</div>
+                    <div className="card-subtitle favorites__fest-name">
+                      {translatedFestivalName(f.name, lang) ?? f.name}
+                      {translatedFestivalName(f.name, lang) && <span className="fest-official" lang="ko">{f.name}</span>}
+                    </div>
                     <p className="favorites__fest-dates">
                       {prettyYmd(f.eventStartDate)} ~ {prettyYmd(f.eventEndDate)}
                     </p>
@@ -223,8 +227,7 @@ export default function Favorites() {
                   <p className="favorites__course-meta">
                     {c.items.length}
                     {t('course.visitedUnit')} · {c.totalDistanceKm}
-                    {t('course.km')} · {c.estimatedTravelMinutes}
-                    {t('course.min')}
+                    {t('course.km')} · {formatDuration(c.estimatedTravelMinutes, t)}
                   </p>
                   <div className="favorites__course-actions">
                     <button

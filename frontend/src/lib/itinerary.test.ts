@@ -42,10 +42,10 @@ describe('daysOf', () => {
     expect(daysOf('2n3d')).toBe(3)
   })
 
-  it('custom — dateRange 박수+1, 1~4 클램프, 없으면 2 폴백', () => {
+  it('custom — dateRange 박수+1, 1~7 클램프, 없으면 2 폴백', () => {
     expect(daysOf('custom', { start: '2026-07-10', end: '2026-07-13' })).toBe(4) // 3박4일
     expect(daysOf('custom', { start: '2026-07-10', end: '2026-07-10' })).toBe(1)
-    expect(daysOf('custom', { start: '2026-07-01', end: '2026-07-20' })).toBe(4) // 상한
+    expect(daysOf('custom', { start: '2026-07-01', end: '2026-07-20' })).toBe(7) // 상한(6박 7일)
     expect(daysOf('custom')).toBe(2)
   })
 })

@@ -77,9 +77,9 @@ export default function Festivals() {
     })
   }, [items, today])
 
-  // 상태 필터 — '전체'는 현재+예정만(종료된 축제가 다수라 목록을 채우는 걸 막는다. '종료' 탭에서만 과거 확인).
+  // 상태 필터 — '전체'는 말 그대로 전부. 정렬이 진행중 → 예정 → 종료라 지난 축제는 뒤로 간다.
   const byStatus = useMemo(() => {
-    if (filter === 'all') return sorted.filter((f) => festivalStatus(f, today) !== 'ended')
+    if (filter === 'all') return sorted
     return sorted.filter((f) => festivalStatus(f, today) === filter)
   }, [sorted, filter, today])
 
@@ -89,7 +89,7 @@ export default function Festivals() {
     for (const f of sorted) {
       const s = festivalStatus(f, today)
       c[s] += 1
-      if (s !== 'ended') c.all += 1
+      c.all += 1
     }
     return c
   }, [sorted, today])
@@ -199,7 +199,7 @@ export default function Festivals() {
         ) : fetchError ? (
           <ErrorRetry message={t('error.apiFailed')} onRetry={() => setRetryTick((n) => n + 1)} />
         ) : view === 'map' ? (
-          <KakaoMap places={filtered} className="festivals__map" />
+          <KakaoMap places={filtered.map((f) => (f.translatedName ? { ...f, name: f.translatedName } : f))} className="festivals__map" />
         ) : view === 'calendar' ? (
           <FestivalCalendar festivals={filtered} />
         ) : filtered.length === 0 ? (
@@ -229,7 +229,7 @@ export default function Festivals() {
                   key={f.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={f.name}
+                  aria-label={f.translatedName ?? f.name}
                   className={clsx(
                     'festivals__card',
                     ended && 'festivals__card--ended',
@@ -260,7 +260,7 @@ export default function Festivals() {
                       <CategoryBadge category="festival" lang={lang} />
                       <StatusBadge status={status} />
                     </div>
-                    <h3 className="card-title festivals__card-title">{f.name}</h3>
+                    <h3 className="card-title festivals__card-title">{f.translatedName ?? f.name}{f.translatedName && <span className="fest-official" lang="ko">{f.name}</span>}</h3>
                     <p
                       className={clsx(
                         'festivals__card-dates',

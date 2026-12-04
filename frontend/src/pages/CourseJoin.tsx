@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { useCollab } from '@/stores/collab'
+import { askRoomSaveLimit, isCurrentCourseSaved, useCollab } from '@/stores/collab'
 import { isCollabConfigured } from '@/lib/supabase'
 import { toast } from '@/stores/toasts'
 
@@ -31,6 +31,7 @@ export default function CourseJoin() {
     void joinRoom(code).then((result) => {
       if (result === 'ok') {
         nav('/course', { replace: true })
+        if (!isCurrentCourseSaved()) void askRoomSaveLimit(t, 'join').then((go) => go && nav('/my'))
       } else {
         toast(result === 'not-found' ? t('collab.notFound') : t('collab.joinFailed'), {
           type: 'error',

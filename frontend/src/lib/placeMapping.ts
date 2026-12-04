@@ -1,4 +1,5 @@
 import type { CategoryId, Lang, Place } from '../types/domain.js'
+import { GB_LDONG_AREA_CD, LDONG_TO_SIGUNGU } from '../constants/sigungu.js'
 
 /**
  * TourAPI 응답 항목 → Place 매핑 + 카테고리 추론 — 순수 함수만.
@@ -29,6 +30,9 @@ export interface TourApiItem {
   cat1?: string
   cat2?: string
   cat3?: string
+  /** 신분류·법정동 코드 — 구 코드(cat3·sigungucode)는 일부 항목에만 남아 있어 이쪽이 기준이다. */
+  lclsSystm3?: string
+  lDongSignguCd?: string
 }
 
 /**
@@ -40,7 +44,11 @@ const EXCLUDE_TITLE_RE = /글램|GLAMPING|풀빌라|풀 ?빌라|캠핑|모텔|�
 
 export function isAllowedItem(it: TourApiItem): boolean {
   const ct = Number(it.contenttypeid ?? 0)
-  if (ct === 32 && it.cat3 !== 'B02011600') return false
+  const lcls = it.lclsSystm3 ?? ''
+  if (ct === 32 && it.cat3 !== 'B02011600' && lcls !== 'AC030200') return false
+  // 쇼핑(38)은 시장(SH06)만 — 이 항목들은 전부 '시장' 카테고리로 표시되는데, 백화점·마트·전문상가·
+  // 특산물 판매점(안경점·의류점·청과회사)까지 통과시키면 코스에 "시장: ○○상가"가 끼어든다.
+  if (ct === 38 && lcls && !lcls.startsWith('SH06')) return false
   const title = it.title ?? ''
   if (EXCLUDE_TITLE_RE.test(title)) return false
   return true
@@ -77,7 +85,9 @@ export function mapToPlace(item: TourApiItem, category: CategoryId, lang: Lang):
     category,
     name: item.title ?? '',
     address: item.addr1 ?? '',
-    sigunguCode: item.sigungucode ? Number(item.sigungucode) : undefined,
+    sigunguCode: item.sigungucode
+      ? Number(item.sigungucode)
+      : LDONG_TO_SIGUNGU[GB_LDONG_AREA_CD + (item.lDongSignguCd ?? '')],
     position: { lat, lng },
     thumbnail: forceHttps(item.firstimage || item.firstimage2 || undefined),
     overview: cleanHtml(item.overview),
@@ -114,6 +124,16 @@ const CAT3_CATEGORY: Record<string, CategoryId> = {
   A02080100: 'trail',      // 레포츠 > 산림욕장 (둘레길 다수 등록)
   A03020400: 'trail',      // 레포츠 > 자연생태관광지 (탐방로)
 }
+/** 신분류(lclsSystm3) → 카테고리. 구 cat3 가 비어 오는 항목(대부분)은 이 표로 판별한다. */
+const LCLS_CATEGORY: Record<string, CategoryId> = {
+  AC030200: 'hanok',       // 숙박 > 한옥스테이
+  HS010400: 'hanok',       // 역사유적지 > 고택
+  HS030100: 'temple',      // 종교성지 > 불교
+  EX040100: 'templestay',  // 템플스테이
+  SH060100: 'market',      // 비상설시장
+  SH060200: 'market',      // 상설시장
+  VE040300: 'trail',       // 둘레길
+}
 const TRAIL_RE = /둘레길|탐방로|산책로|숲길|옛길|올레|자전거길|트레킹/
 const TEMPLE_RE = /[가-힣][사암](?:\s|\(|$)|사찰/
 
@@ -133,16 +153,20 @@ export function inferCategory(item: TourApiItem): CategoryId {
   // 2) 템플스테이는 사찰 소속 프로그램 — 명시어가 있을 때만 (cat3 는 사찰과 같다)
   if (title.includes('템플스테이')) return 'templestay'
   // 3) cat3 분류표
-  const byCat3 = CAT3_CATEGORY[cat3]
+  const lcls = item.lclsSystm3 ?? ''
+  const byCat3 = CAT3_CATEGORY[cat3] ?? LCLS_CATEGORY[lcls]
   if (byCat3) return byCat3
+  if (/^EX0[1-4]/.test(lcls)) return 'experience' // 전통문화·공예·체험마을·사찰문화 체험
   if (cat3.startsWith('A0203')) return 'experience' // 그 외 체험 소분류
   if (cat3.startsWith('A0401')) return 'market'
   // 4) 이름 규칙 — 서원(별도 cat3 없음), 사찰 어말, 둘레길류, 한옥·고택
   if (title.includes('서원') || title.includes('향교')) return 'seowon'
-  if (id === 12 && TEMPLE_RE.test(title)) return 'temple'
+  // 분류 코드가 있는 항목은 위 표에서 이미 사찰이 갈렸다 — 이름 규칙은 "…퇴적암 (", "…정사" 를 사찰로 오인한다.
+  if (id === 12 && !lcls && TEMPLE_RE.test(title)) return 'temple'
   if (TRAIL_RE.test(title)) return 'trail'
   if (title.includes('한옥') || title.includes('고택') || title.includes('종택')) return 'hanok'
   // 5) 문화시설·레포츠는 체험형으로
-  if (id === 14 || id === 28) return 'experience'
+  // 분류 코드가 있으면 박물관·기념관·전시관(VE07)만 체험형으로 — 영화관·야영장·체육시설은 관광지로 둔다.
+  if (id === 14 || id === 28) return !lcls || lcls.startsWith('VE07') ? 'experience' : 'attraction'
   return 'attraction'
 }

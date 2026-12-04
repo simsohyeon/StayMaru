@@ -152,6 +152,8 @@ export interface Festival extends Place {
   /** 썸네일이 행사 사진이 아니라 주최 시·군의 대표 사진(폴백)일 때 true */
   thumbnailIsRegion?: boolean
   category: 'festival'
+  /** 화면 언어로 번역된 축제명 — 외국어 관광정보에 등록된 축제만 있다. name 은 항상 한국어 공식명. */
+  translatedName?: string
   /** YYYYMMDD */
   eventStartDate: string
   /** YYYYMMDD */
@@ -202,6 +204,8 @@ export interface Course {
   /** 직선 거리 기준 추정 이동 시간(분). 60km/h 평균 가정 */
   estimatedTravelMinutes: number
   createdAt: string // ISO
+  /** 식사 후보 풀 — 동선 가까운 맛집(가까운 순, 최대 30곳). 날짜별 후보는 mealOptions 가 여기서 고른다. */
+  mealPool?: Place[]
   /** 응답 언어 */
   lang: Lang
   /** 협업 — 이 코스가 연결된 방 코드(코스 키). 없으면 비공유 로컬 코스. */

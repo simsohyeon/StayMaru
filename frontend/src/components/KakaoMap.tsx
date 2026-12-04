@@ -143,6 +143,9 @@ export default function KakaoMap({ course, places, highlightedId, className, onP
       })
     }
     if (items.length > 1) map.setBounds(bounds)
+    // 다시 그리기 전에 이전 지도를 비운다 — 안 비우면 순서를 바꿀 때마다 지도가 DOM 에 쌓인다.
+    const el = ref.current
+    return () => el.replaceChildren()
   }, [ready, items, course, onPlaceClick])
 
   if (ready === 'fallback') {

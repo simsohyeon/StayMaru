@@ -31,6 +31,8 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { index: true, element: <Home /> },
+      // 코스 만들기 전용 화면 — 홈과 같은 생성 로직, 조건 선택 UI 만 그린다.
+      { path: 'builder', element: <Home builder /> },
       { path: 'course', element: <CourseResult /> },
       { path: 'course/map', element: <CourseMap /> },
       { path: 'course/edit', element: <CourseEdit /> },

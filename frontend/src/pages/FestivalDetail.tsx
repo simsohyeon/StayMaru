@@ -129,7 +129,7 @@ export default function FestivalDetail() {
 
       {/* KHS breadcrumb — 홈 › 축제 › 축제명 (모바일 TopBar 는 CSS 로 숨고 이것이 대신한다) */}
       <KhsPageHeader
-        title={festival.name}
+        title={festival.translatedName ?? festival.name}
         trail={[{ label: t('khs.gnb.festival'), to: '/festivals' }, { label: festival.name }]}
         action={
           <FavoriteStar
@@ -155,7 +155,8 @@ export default function FestivalDetail() {
         <div className="festival-detail__main">
           <header>
             <h1 className={clsx('festival-detail__title', ended && 'festival-detail__title--ended')}>
-              {festival.name}
+              {festival.translatedName ?? festival.name}
+              {festival.translatedName && <span className="fest-official" lang="ko">{festival.name}</span>}
             </h1>
             {/* 메타 한 줄 — 분류 · 진행 상태 · 기간 · 지역(시군 한적 순위). 장소 상세와 같은 26px 필. */}
             <div className="place-detail__meta">

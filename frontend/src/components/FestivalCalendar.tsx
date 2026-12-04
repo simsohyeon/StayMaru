@@ -199,7 +199,7 @@ export default function FestivalCalendar({ festivals }: { festivals: Festival[] 
                       title={f.name}
                       className="fest-calendar__event"
                     >
-                      {f.name}
+                      {f.translatedName ?? f.name}
                     </button>
                   ))}
                   {fs.length > 2 && (
@@ -237,7 +237,7 @@ export default function FestivalCalendar({ festivals }: { festivals: Festival[] 
                     >
                       <span className="fest-day__bar" aria-hidden />
                       <span className="fest-day__body">
-                        <span className="fest-day__name">{f.name}</span>
+                        <span className="fest-day__name">{f.translatedName ?? f.name}{f.translatedName && <span className="fest-official" lang="ko">{f.name}</span>}</span>
                         <span className="fest-day__meta">
                           {range(f)}
                           {regionOf(f) && ` · ${regionOf(f)}`}

@@ -77,7 +77,10 @@ export interface QuietPickInput {
   take?: number
 }
 
-/** Q1 — 한적 순으로 훑되 축제 겹침·비 예보·제외 목록을 건너뛴 상위 N. */
+/**
+ * Q1 — 한적 순으로 훑되 축제 겹침·비 예보·제외 목록을 건너뛴 상위 N.
+ * 비 예보로 N곳을 못 채우면(경북 전역에 비) 비 예보 시·군을 한적 순으로 채운다 — 추천이 통째로 사라지는 것보다 낫다.
+ */
 export function pickQuietRegions({
   visits,
   festivalRegions = new Set(),
@@ -88,15 +91,61 @@ export function pickQuietRegions({
 }: QuietPickInput): RegionVisit[] {
   const asc = [...visits].sort((a, b) => a.visitors - b.visitors)
   const out: RegionVisit[] = []
+  const rainy: RegionVisit[] = []
   for (const v of asc) {
     if (exclude.includes(v.sigunguCode)) continue
     if (festivalRegions.has(v.sigunguCode)) continue
     const rain = rainByRegion.get(v.sigunguCode)
-    if (rain !== undefined && rain >= rainMax) continue
+    if (rain !== undefined && rain >= rainMax) {
+      rainy.push(v)
+      continue
+    }
     out.push(v)
     if (out.length >= take) break
   }
+  if (out.length < take) {
+    out.push(...rainy.slice(0, take - out.length))
+    out.sort((a, b) => a.visitors - b.visitors)
+  }
   return out
+}
+
+/** 이 배수 이상이면 "주말에 몰린다"고 본다. */
+export const SURGE_MIN = 1.3
+
+/** 주말 하루 ÷ 평일 하루 (소수 1자리). 요일별 값이 없으면 undefined. */
+export function weekendRatio(v: RegionVisit): number | undefined {
+  if (!v.weekendAvg || !v.weekdayAvg) return undefined
+  return Math.round((v.weekendAvg / v.weekdayAvg) * 10) / 10
+}
+
+/** 주말에 유독 몰리는 시·군 — 배수가 SURGE_MIN 이상인 곳을 큰 순으로. */
+export function weekendSurge(visits: RegionVisit[], take = 4): { visit: RegionVisit; ratio: number }[] {
+  return visits
+    .map((visit) => ({ visit, ratio: weekendRatio(visit) ?? 0 }))
+    .filter((x) => x.ratio >= SURGE_MIN)
+    .sort((a, b) => b.ratio - a.ratio)
+    .slice(0, take)
+}
+
+/** 외부 방문자 가운데 외국인 비중(%, 소수 1자리). */
+export function foreignShare(v: RegionVisit): number | undefined {
+  if (v.foreign === undefined || v.visitors <= 0) return undefined
+  return Math.round((v.foreign / v.visitors) * 1000) / 10
+}
+
+/** 외국인 방문자가 많은 순 상위 N. */
+export function topForeign(visits: RegionVisit[], take = 4): RegionVisit[] {
+  return visits
+    .filter((v) => (v.foreign ?? 0) > 0)
+    .sort((a, b) => (b.foreign ?? 0) - (a.foreign ?? 0))
+    .slice(0, take)
+}
+
+/** 증감률(%, 정수). 비교값이 없으면 undefined. */
+export function changePct(now: number, then?: number): number | undefined {
+  if (!then || then <= 0) return undefined
+  return Math.round((now / then - 1) * 100)
 }
 
 /** 방문자 많은 순 상위 N (Q1 문장의 "붐비는 곳", Q2 칩). */

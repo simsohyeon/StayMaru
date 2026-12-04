@@ -1,10 +1,11 @@
-import type { Course, CourseItem, DateRange, TripDuration } from '@/types/domain'
+import type { Course, CourseItem, DateRange, Place, TripDuration } from '../types/domain.js'
+import { haversineKm } from './geo.js'
 
 /**
  * 코스 → 날짜별 일정표 분할.
  *
  * 규칙:
- *  1) 일수 = 당일 1 / 1박2일 2 / 2박3일 3 / custom 은 dateRange 박수+1 (1~4로 클램프).
+ *  1) 일수 = 당일 1 / 1박2일 2 / 2박3일 3 / custom 은 dateRange 박수+1 (1~7로 클램프).
  *  2) 숙박 카테고리(hanok/templestay)는 그 날의 마지막 일정 — 숙박을 만나면 하루를 닫는다.
  *  3) 숙박 앵커가 없으면 장소 수를 일수로 균등 분할(앞쪽부터 ceil).
  *  4) 남은 날마다 최소 1곳은 보장 — 마지막 날이 비지 않도록 분할을 미룬다.
@@ -20,7 +21,7 @@ export interface DayPlan {
   distanceKm: number
 }
 
-const LODGING = new Set(['hanok', 'templestay'])
+export const LODGING = new Set(['hanok', 'templestay'])
 
 /** 여행 일수. custom 은 dateRange 로 계산, 없으면 2일 폴백. */
 export function daysOf(duration: TripDuration, dateRange?: DateRange): number {
@@ -36,7 +37,7 @@ export function daysOf(duration: TripDuration, dateRange?: DateRange): number {
       const ms = Date.parse(dateRange.end) - Date.parse(dateRange.start)
       if (Number.isNaN(ms)) return 2
       const nights = Math.max(0, Math.round(ms / 86_400_000))
-      return Math.min(4, Math.max(1, nights + 1))
+      return Math.min(7, Math.max(1, nights + 1))
     }
   }
 }
@@ -96,7 +97,9 @@ export function splitIntoDays(course: Course): DayPlan[] {
     const quota = Math.ceil((items.length - startIdx) / (totalDays - dayNo + 1))
     const lodgingHere = LODGING.has(it.place.category)
 
-    if (lodgingHere || cur.length >= quota) {
+    // 숙박지에서 하루를 닫되, 그날 몫을 거의 채웠을 때만 — 동선상 숙박지가 첫 방문지로 오면
+    // 1일차가 1곳으로 끝나고 나머지가 다음 날로 몰렸다(1곳 / 5곳).
+    if ((lodgingHere && cur.length >= Math.max(2, quota - 1)) || cur.length >= quota) {
       plans.push({ day: dayNo, items: cur, distanceKm: sumKm(cur) })
       cur = []
       startIdx = i + 1
@@ -106,6 +109,30 @@ export function splitIntoDays(course: Course): DayPlan[] {
     plans.push({ day: plans.length + 1, items: cur, distanceKm: sumKm(cur) })
   }
   return plans
+}
+
+/**
+ * 날짜별 식사 후보 — 그날 방문지에서 가까운 맛집 최대 2곳(5km 이내). 앞 날짜에 쓴 곳은 다시 쓰지 않는다.
+ * 저장된 풀에서 그때그때 고르므로 순서를 바꾸거나 장소를 빼도 그날 동선에 맞게 따라온다.
+ */
+export function mealOptions(course: Course, days: DayPlan[]): Map<number, { place: Place; km: number; near: string }[]> {
+  const out = new Map<number, { place: Place; km: number; near: string }[]>()
+  const used = new Set<string>()
+  for (const d of days) {
+    const ranked = (course.mealPool ?? [])
+      .filter((p) => !used.has(p.id))
+      .map((place) => {
+        const stops = d.items.map((it) => ({ name: it.place.name, km: haversineKm(it.place.position, place.position) }))
+        const best = stops.reduce((a, b) => (b.km < a.km ? b : a), { name: '', km: Infinity })
+        return { place, km: Math.round(best.km * 10) / 10, near: best.name }
+      })
+      .filter((x) => x.km <= 5)
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 2)
+    for (const x of ranked) used.add(x.place.id)
+    if (ranked.length > 0) out.set(d.day, ranked)
+  }
+  return out
 }
 
 function sumKm(items: CourseItem[]): number {

@@ -534,3 +534,21 @@ describe('generateCourse — 자동 제목', () => {
     expect(c.title).toContain('Bonghwa')
   })
 })
+
+describe('generateCourse — 인지도 가산', () => {
+  it('빅데이터 인기 장소·유네스코 표기가 제목 가나다순 앞자리를 이긴다', () => {
+    // 같은 카테고리·같은 위치 20곳 — 가산이 없으면 입력 순서(가나다) 앞 4곳만 뽑힌다.
+    const filler = Array.from({ length: 20 }, (_, i) => makePlace({ name: `가나다${i}` }))
+    const hahoe = makePlace({ name: '안동 하회마을 [유네스코 세계유산]' })
+    const woryeong = makePlace({ name: '월영교' })
+    const candidates = [...filler, hahoe, woryeong]
+
+    const plain = generateCourse(baseOpts({ candidates })).items.map((it) => it.place.id)
+    expect(plain).not.toContain(woryeong.id)
+
+    const boosted = generateCourse(baseOpts({ candidates, popularNames: ['안동하회마을', '월영교'] }))
+    const ids = boosted.items.map((it) => it.place.id)
+    expect(ids).toContain(hahoe.id)
+    expect(ids).toContain(woryeong.id)
+  })
+})

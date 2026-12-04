@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { useCollab } from '@/stores/collab'
+import { askRoomSaveLimit, useCollab } from '@/stores/collab'
 import { useSettings } from '@/stores/settings'
 import { isCollabConfigured } from '@/lib/supabase'
 import { toast } from '@/stores/toasts'
@@ -9,9 +9,9 @@ import { HandshakeIcon, KeyIcon } from '@/components/icons'
 import type { Course } from '@/types/domain'
 
 /**
- * 홈 "함께 짜는 코스" 섹션 — 코스를 먼저 만들지 않아도 협업을 시작/참여할 수 있는 진입점.
+ * 코스 결과 화면의 "친구와 함께 코스 짜기" 블록 — 코스를 먼저 만들지 않아도 협업을 시작/참여할 수 있는 진입점.
  *  - 빈 코스로 함께 시작: 빈 협업 방을 만들고 코스 키를 받아 친구를 초대 → 같이 장소를 채운다(여행 릴레이).
- *  - 친구 코스 키로 참여: 받은 GB-XXXXX 키를 붙여넣어 바로 합류.
+ *  (친구 코스 키로 참여는 CollabPanel 에 하나만 둔다.)
  * Supabase 미설정 시 렌더하지 않는다(백엔드 없으면 실시간 협업 비활성).
  */
 function makeEmptyCourse(lang: Course['lang'], title: string): Course {
@@ -34,8 +34,6 @@ export default function CollabStart() {
   const nav = useNavigate()
   const lang = useSettings((s) => s.lang)
   const createRoom = useCollab((s) => s.createRoom)
-  const joinRoom = useCollab((s) => s.joinRoom)
-  const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
 
   if (!isCollabConfigured()) return null
@@ -44,22 +42,12 @@ export default function CollabStart() {
     if (busy) return
     setBusy(true)
     try {
-      const { result } = await createRoom(makeEmptyCourse(lang, t('collab.newCourseTitle')))
-      if (result === 'ok') nav('/course')
+      const { result, saved } = await createRoom(makeEmptyCourse(lang, t('collab.newCourseTitle')))
+      if (result === 'ok') {
+        nav('/course')
+        if (!saved) void askRoomSaveLimit(t).then((go) => go && nav('/my'))
+      }
       else toast(t('collab.createFailed'), { type: 'error' })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function handleJoin() {
-    const raw = draft.trim()
-    if (!raw || busy) return
-    setBusy(true)
-    try {
-      const r = await joinRoom(raw)
-      if (r === 'ok') nav('/course')
-      else toast(r === 'not-found' ? t('collab.notFound') : t('collab.joinFailed'), { type: 'error' })
     } finally {
       setBusy(false)
     }
@@ -91,25 +79,6 @@ export default function CollabStart() {
           <KeyIcon aria-hidden width={14} height={14} /> {t('collab.startEmpty')}
         </button>
 
-        {/* 코스 키로 참여 */}
-        <div className="collab-start__join">
-          <input
-            type="text"
-            className="input collab-start__join-input"
-            placeholder="GB-XXXXX"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && void handleJoin()}
-          />
-          <button
-            type="button"
-            onClick={() => void handleJoin()}
-            disabled={busy || !draft.trim()}
-            className="btn-primary collab-start__join-cta"
-          >
-            {t('collab.joinCta')}
-          </button>
-        </div>
       </div>
       <p className="collab-start__hint">{t('collab.startHint')}</p>
     </section>

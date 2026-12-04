@@ -1,35 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import clsx from 'clsx'
 import { useSettings } from '@/stores/settings'
 import { useContent } from '@/stores/content'
 import { useFavorites } from '@/stores/favorites'
-import { PROFILE_LABELS, CATEGORIES } from '@/constants/categories'
+import { PROFILE_LABELS } from '@/constants/categories'
 import { SIGUNGUS, findSigungu } from '@/constants/sigungu'
 import { COMPANIONS } from '@/constants/companions'
 import { searchFestivals, searchPlaces, searchAccessiblePlaces, searchPetFriendlyPlaces, loadPlaceById, isoToYmd } from '@/api/tour'
 import { generateCourse } from '@/lib/courseEngine'
 import { canGenerateRemotely, generateCourseRemote } from '@/api/course'
 import { useCourses } from '@/stores/courses'
-import CategoryBadge from '@/components/CategoryBadge'
-import Thumbnail from '@/components/Thumbnail'
 import OnboardingTour from '@/components/OnboardingTour'
+import TopBar from '@/components/TopBar'
+import KhsPageHeader from '@/components/khs/KhsPageHeader'
 import SmartHints from '@/components/SmartHints'
-import TodayBrief from '@/components/TodayBrief'
-import TripChatbot, { type ChatbotResult } from '@/components/TripChatbot'
-import CollabStart from '@/components/CollabStart'
-import HiddenCourse from '@/components/HiddenCourse'
 import KhsDesktopHome from '@/components/khs/KhsDesktopHome'
 import { useCollab } from '@/stores/collab'
 import { type CuratedCourse } from '@/constants/curatedCourses'
-import { curatedDurationLabel } from '@/lib/curatedLabel'
 import { fetchRainChance } from '@/api/weather'
-import { fetchGyeongbukVisitors, loadVisitorBoost } from '@/api/bigdata'
-import { computeQuietRegions } from '@/lib/hiddenIndex'
-import { useFocusTrap } from '@/lib/useFocusTrap'
+import { fetchRelatedByArea, loadVisitorBoost } from '@/api/bigdata'
 import { toast } from '@/stores/toasts'
-import { PinIcon, CloseIcon, RefreshIcon } from '@/components/icons'
+import { CloseIcon, RefreshIcon } from '@/components/icons'
 import type { CategoryId, Companion, Course, CourseProfile, DateRange, Festival, Lang, Place, TripDuration } from '@/types/domain'
 
 const PROFILES: CourseProfile[] = [
@@ -65,80 +58,27 @@ interface GenInput {
   pinnedIds?: string[]
 }
 
-export default function Home() {
+/** builder=true 면 같은 생성 로직으로 조건 선택 화면(/builder)만 그린다. */
+export default function Home({ builder = false }: { builder?: boolean }) {
   const { t } = useTranslation()
   const nav = useNavigate()
   const [sp, setSp] = useSearchParams()
   const lang = useSettings((s) => s.lang)
-  const curated = useContent((s) => s.curated)
   const favorites = useFavorites((s) => s.places)
   const setCurrent = useCourses((s) => s.setCurrent)
   const saveCourse = useCourses((s) => s.save)
+  const setDraft = useCourses((s) => s.setDraft)
 
   // 공용 코스 생성 상태
   const [generating, setGenerating] = useState(false)
   const [stage, setStage] = useState<number>(-1)
   const [showcaseFestivals, setShowcaseFestivals] = useState<Festival[]>([])
 
-  // 히어로 데이터 카피 — "이번 달 가장 한적한 경북". 즉시 정적 폴백, 라이브 오면 교체.
-  // 코드만 상태로 들고 이름은 렌더에서 파생한다 — 언어를 바꿔도 데이터를 다시 받지 않는다.
-  // 통계가 오기 전에는 undefined — 호출부가 그 자리를 비운다.
-  const [quietCode, setQuietCode] = useState<number | undefined>(undefined)
-  useEffect(() => {
-    let cancelled = false
-    void fetchGyeongbukVisitors().then((res) => {
-      if (cancelled || res.status !== 'ok' || res.items.length === 0) return
-      setQuietCode(computeQuietRegions(res.items)[0]?.sigunguCode)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-  const quietName = quietCode
-    ? findSigungu(quietCode)?.[lang as 'ko' | 'en' | 'ja' | 'zh'] ?? ''
-    : ''
-
-  // 빌더 모달 전용 상태 — 헤더 '코스 만들기' 버튼으로만 열린다
-  const [builderOpen, setBuilderOpen] = useState(false)
-  const builderRef = useRef<HTMLDivElement>(null)
-  // 빌더 모달 — Tab 트랩 + 열릴 때 초기 포커스 이동, 닫힐 때 직전 포커스 복원.
-  useFocusTrap(builderRef, builderOpen)
-  useEffect(() => {
-    if (!builderOpen) return
-    const prevFocus = document.activeElement as HTMLElement | null
-    builderRef.current
-      ?.querySelector<HTMLElement>('button, input, [tabindex]:not([tabindex="-1"])')
-      ?.focus()
-    return () => prevFocus?.focus?.()
-  }, [builderOpen])
   const [selectedSigungus, setSelectedSigungus] = useState<number[]>([])
   const [range, setRange] = useState<DateRange>(() => defaultRange())
   const [profiles, setProfiles] = useState<CourseProfile[]>([])
-  // 빌더(데스크톱 경로)의 동반자 — 챗봇(모바일)의 companion 단계와 같은 역할.
   const [companions, setCompanions] = useState<Companion[]>([])
   const duration: TripDuration = useMemo(() => durationFromRange(range), [range])
-
-  // AppShell 헤더 '코스 만들기' → 빌더 모달 오픈
-  useEffect(() => {
-    const handler = () => setBuilderOpen(true)
-    window.addEventListener('shimmaru:open-builder', handler)
-    return () => window.removeEventListener('shimmaru:open-builder', handler)
-  }, [])
-
-  // 빌더 모달 ESC + body scroll lock
-  useEffect(() => {
-    if (!builderOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBuilderOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [builderOpen])
 
   useEffect(() => {
     // Festivals 페이지와 캐시 키를 공유해 중복 호출 없음. 사진은 행사 풀 매칭 → 시·군 대표 사진 폴백.
@@ -208,8 +148,9 @@ export default function Home() {
       const usedAuto = input.sigunguCodes.length === 0
       const effectiveProfiles: CourseProfile[] =
         input.profiles.length > 0 ? input.profiles : ['known_gb']
+      // 자동 거점은 2박 이상일 때만 두 곳 — 1박 이하에 100km 떨어진 안동·경주를 묶으면 한쪽은 동선에서 통째로 빠진다.
       const sigunguCodes = usedAuto
-        ? suggestSigungu(effectiveProfiles)
+        ? suggestSigungu(effectiveProfiles).slice(0, isValidRange(input.range) && rangeNights(input.range) >= 2 ? 2 : 1)
         : input.sigunguCodes
 
       if (usedAuto) {
@@ -221,7 +162,12 @@ export default function Home() {
         toast(t('home.autoSigunguToast', { names }), { type: 'info', duration: 4000 })
       }
 
-      const effRange = isValidRange(input.range) ? input.range : undefined
+      let effRange = isValidRange(input.range) ? input.range : undefined
+      // 6박 7일까지만 — 그 이상은 장소 수(최대 14곳)가 못 따라가 날이 빈다. 말없이 자르지 않고 알린다.
+      if (effRange && rangeNights(effRange) > 6) {
+        effRange = { start: effRange.start, end: new Date(Date.parse(effRange.start) + 6 * 86_400_000).toISOString().slice(0, 10) }
+        toast(t('home.maxNightsToast'), { type: 'info', duration: 5000 })
+      }
       setStage(1)
       const companions = input.companions ?? []
       // 1차: 서버 코스 생성(POST /api/course) — DB 에 적재된 후보로 서버가 통째로 만든다(브라우저는 TourAPI
@@ -259,6 +205,11 @@ export default function Home() {
             : Promise.resolve(undefined)
         ).catch(() => undefined)
         const visitorP = loadVisitorBoost().catch(() => undefined)
+        // 빅데이터 연관 관광지 — 그 시·군에서 실제로 많이 찾는 곳. 엔진이 이름이 맞는 후보에 가산한다.
+        // 미구독·실패면 빈 목록(가산 없음)으로 그대로 진행.
+        const popularP = Promise.all(
+          sigunguCodes.map((c) => fetchRelatedByArea(c, lang, 30).then((r) => r.items.map((s) => s.name)).catch(() => [] as string[])),
+        )
         // 고정 장소는 후보 검색에 걸리지 않을 수도 있어 id 로 직접 받아 둔다. 실패한 건은 그냥 빠진다.
         const pinnedP = Promise.all(pinnedIds.map((id) => loadPlaceById(id, lang).catch(() => null)))
 
@@ -269,8 +220,8 @@ export default function Home() {
         // (3) 무장애/반려동물 전용 소스는 "추가"만 한다 — 전용 결과만 쓰면 취향(프로필)이 통째로 무시된다.
         const cats = candidateCategories(effectiveProfiles, companions)
         const sources: Array<(c: number) => Promise<{ items: Place[] }>> = [
-          (c) => searchPlaces({ sigunguCode: c, lang, numOfRows: 100 }),
-          ...cats.map((cat) => (c: number) => searchPlaces({ sigunguCode: c, lang, category: cat, numOfRows: 30 })),
+          (c) => searchPlaces({ sigunguCode: c, lang, numOfRows: 1000 }),
+          ...cats.map((cat) => (c: number) => searchPlaces({ sigunguCode: c, lang, category: cat, numOfRows: 100 })),
         ]
         if (accessible) sources.push((c) => searchAccessiblePlaces({ sigunguCode: c, lang }))
         if (petFriendly) sources.push((c) => searchPetFriendlyPlaces({ sigunguCode: c, lang }))
@@ -280,6 +231,11 @@ export default function Home() {
           sigunguCodes.flatMap((c) => sources.map((fn) => fn(c))),
         )
         const bucketed = placeResults.flatMap((r) => (r.status === 'fulfilled' ? r.value.items : []))
+        // 일부 소스만 실패하면 남은 것만으로 코스가 만들어진다(예: 조회 한도 소진 시 캐시에 있던 서원만 6곳).
+        // 막지는 않되, 평소보다 후보가 적었다는 사실은 알린다.
+        const failedSources = placeResults.filter(
+          (r) => r.status === 'rejected' || (r.value as { error?: unknown }).error,
+        ).length
         const fallback = bucketed.length === 0 ? (await searchPlaces({ lang, numOfRows: 100 })).items : []
         // id 기준 dedup — 무장애+반려동물 동시 선택 시 accessibility 플래그가 유실되지 않게 병합.
         const byId = new Map<string, Place>()
@@ -291,6 +247,24 @@ export default function Home() {
           )
         }
         const candidates = [...byId.values()]
+        // 불러오기에 실패했고 남은 후보가 한 유형뿐이면(예: 조회 한도 소진 시 캐시에 있던 서원만) 만들지 않는다 —
+        // 서원만 6곳인 코스를 '추천'으로 내놓느니 잠시 후 다시 시도하게 한다.
+        if (failedSources > 0) {
+          const kinds = new Set(candidates.filter((c) => c.category !== 'restaurant').map((c) => c.category))
+          // 시·군 전체 검색(각 시·군의 첫 소스)이 후보의 바탕이다. 이게 전부 실패하면 남는 건 캐시에 있던
+          // 카테고리 검색뿐이라, 유형이 둘(예: 서원+템플스테이)이어도 사실상 서원만으로 짠 코스가 된다.
+          const baseFailed =
+            sigunguCodes.length > 0 &&
+            sigunguCodes.every((_, i) => {
+              const r = placeResults[i * sources.length]
+              return r.status === 'rejected' || !!(r.value as { error?: unknown }).error
+            })
+          if (baseFailed || kinds.size <= 1) {
+            toast(t('course.dataUnavailable'), { type: 'error', duration: 6000 })
+            return
+          }
+          toast(t('course.partialData'), { type: 'info', duration: 6000 })
+        }
 
         // 위에서 병렬로 시작해 둔 소스 수거. 축제·날씨는 점수에 직접 쓰여 대기하지만,
         // 방문자 통계는 정적 폴백이 있어 생성을 막지 않고 백그라운드로 둔다.
@@ -311,6 +285,9 @@ export default function Home() {
           favorites,
           rainHint: weather?.hint,
           companions: input.companions,
+          popularNames: interleave(await popularP),
+          // 같은 조건으로 다시 만들면 비슷한 급의 다른 장소가 섞이도록 — 인지도 가산(최대 1.8배)보다 작게 둔다.
+          variety: 0.25,
           lang,
         })
       }
@@ -346,10 +323,10 @@ export default function Home() {
         saveCourse(linked)
         collab.publish(linked)
       } else {
-        // 만든 코스는 바로 저장 코스에 담는다 — 결과 화면에 따로 '저장' 버튼을 두지 않는다.
-        // (이후 편집은 applyCourse 가 같은 id 로 덮어쓴다.)
+        // 만든 코스는 저장하지 않는다 — 결과 화면에서 '저장'을 눌러야 내 여행에 들어간다.
+        // 대신 마지막 1건을 임시 보관해, 새로고침하거나 다른 화면에 다녀와도 이어볼 수 있게 한다.
         setCurrent(course)
-        saveCourse(course)
+        if (course.items.length > 0) setDraft(course)
       }
       window.setTimeout(() => nav('/course'), 250)
     } catch (err) {
@@ -375,20 +352,6 @@ export default function Home() {
     })
   }
 
-  /**
-   * 오늘 브리핑의 주 CTA — 거점만 정해 1박 2일 코스를 만든다.
-   * 날씨 가중치는 generateFromInput 안에서 같은 거점으로 다시 조회되므로 여기서 넘기지 않는다.
-   */
-  function generateFromToday(sigunguCode: number) {
-    if (generating) return
-    void generateFromInput({
-      sigunguCodes: [sigunguCode],
-      range: rangeFromDuration('1n2d'),
-      profiles: [],
-      duration: '1n2d',
-    })
-  }
-
   /** 숨은 경북 코스 — 한적지수 상위 시·군(최대 3곳)으로 hidden_gb 프로필 코스 생성 */
   function generateHidden(codes: number[]) {
     if (generating || codes.length === 0) return
@@ -398,18 +361,6 @@ export default function Home() {
       range: rangeFromDuration('2n3d'),
       profiles: ['hidden_gb'],
       duration: '2n3d',
-    })
-  }
-
-  /** 챗봇 완료 — 봇이 모은 값으로 한 줄 입력과 동일한 코스 엔진 호출 */
-  async function generateFromChatbot(r: ChatbotResult) {
-    const range = r.dateRange ?? rangeFromDuration(r.duration)
-    await generateFromInput({
-      sigunguCodes: r.sigunguCodes,
-      range,
-      profiles: r.profiles,
-      duration: r.duration,
-      companions: r.companions,
     })
   }
 
@@ -456,7 +407,6 @@ export default function Home() {
 
   /** 빌더 모달의 '코스 생성' — 모달에서 고른 값으로 생성 */
   async function generateFromBuilder() {
-    setBuilderOpen(false)
     await generateFromInput({
       sigunguCodes: selectedSigungus,
       range,
@@ -467,92 +417,38 @@ export default function Home() {
   }
 
   return (
-    <div className="page khs">
-      <OnboardingTour />
+    <div className={builder ? 'page khs-page' : 'page khs'}>
+      {builder && (
+        <>
+          <TopBar back title={t('home.builderTitleNew')} />
+          <KhsPageHeader title={t('home.builderTitleNew')} trail={[{ label: t('home.builderTitleNew') }]} />
+        </>
+      )}
+      {!builder && <OnboardingTour />}
 
       {/* ═══════ PC(≥1024px) — digital.khs.go.kr 레이아웃 클론 ═══════
          모바일에서는 CSS 로 숨고, 아래 기존 홈이 그대로 뜬다. */}
-      <KhsDesktopHome
-        lang={lang}
-        festivals={showcaseFestivals}
-        generating={generating}
-        onGenerate={() => generateFromToday(11)}
-        onSearch={(sel) => void generateFromInput(sel)}
-      />
+      {!builder && (
+        <KhsDesktopHome
+          lang={lang}
+          festivals={showcaseFestivals}
+          generating={generating}
+          onCurated={(c) => void generateFromCurated(c)}
+          onHidden={generateHidden}
+          onSearch={(sel) => void generateFromInput(sel)}
+        />
+      )}
 
-      <div className="khs-mobile-only">
-      {/* ═══════ HERO — 오늘 브리핑(주 CTA) + 챗봇(보조 경로) ═══════ */}
-      <section className="home__hero">
-        <div className="animate-fade-up">
-          <TodayBrief
-            lang={lang}
-            quietName={quietName}
-            generating={generating}
-            onGenerate={generateFromToday}
-          />
-        </div>
-
-        {/* 메인 — 챗봇과 대화하며 코스 만들기 (버튼식 시나리오 봇, LLM 없음).
-           폭은 하단 큐레이션·축제 그리드와 동일하게 콘텐츠 풀폭으로 통일. */}
-        <div className="home__chatbot animate-fade-up anim-delay-1">
-          <TripChatbot
-            variant="embedded"
-            lang={lang}
-            busy={generating}
-            onComplete={(r) => void generateFromChatbot(r)}
-          />
-        </div>
-      </section>
-
-      {/* ═══════ 숨은 경북 코스 + 데이터 인사이트 티저 (2단 밴드로 병합) ═══════ */}
-      <HiddenCourse lang={lang} generating={generating} onGenerate={generateHidden} />
-
-      {/* ═══════ CURATED — 카드 클릭 즉시 코스 생성 ═══════ */}
-      <section className="home__curated">
-        <div>
-          <h2 className="section-title">
-            {t('home.curatedTitleHome')}
-          </h2>
-          <p className="section-sub">
-            {t('home.curatedSubtitleHome')}
-          </p>
-        </div>
-        <ul className="home__curated-grid">
-          {curated.map((c) => (
-            <li key={c.id}>
-              <CuratedCard c={c} lang={lang} onPick={generateFromCurated} disabled={generating} />
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      </div>
-
-      {/* ═══════ DIRECT BUILDER — 모달 (헤더 '코스 만들기' 버튼으로만 진입) ═══════
+      {/* ═══════ DIRECT BUILDER — 전용 화면(/builder). 홈의 '코스 만들기' 버튼에서 온다 ═══════
          Cursor 디자인: cream canvas 위의 흰 카드 + hairline-only. drop-shadow 없음. */}
-      {builderOpen && (
-        <div
-          ref={builderRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="builder-modal-title"
-          className="home__modal-overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setBuilderOpen(false)
-          }}
-        >
-          <div className="home__modal animate-fade-up">
+      {builder && (
+        <div className="page-body khs-page__body khs-page__body--single">
+          <div className="home__modal home__modal--page">
 
             {/* ── Header — eyebrow + title + tight subtitle ── */}
             <header className="home__modal-header">
               <div className="home__modal-header-text">
                 <p className="eyebrow">{t('home.builderEyebrow')}</p>
-                <h2
-                  id="builder-modal-title"
-                  className="home__modal-title"
-                >
-                  {t('home.builderTitleNew')}
-                </h2>
                 <p className="home__modal-subtitle">
                   {t('home.builderSubtitleNew')}
                 </p>
@@ -568,7 +464,7 @@ export default function Home() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setBuilderOpen(false)}
+                  onClick={() => nav('/')}
                   aria-label={t('common.close')}
                   className="home__modal-close"
                 >
@@ -754,72 +650,8 @@ export default function Home() {
         </div>
       )}
 
-      <div className="khs-mobile-only">
-      {/* ═══════ 함께 짜는 코스 — 실시간 협업 (히어로에서 분리해 focal point 정리) ═══════ */}
-      <section className="home__collab">
-        <CollabStart />
-      </section>
-
-      {/* ═══════ FESTIVALS ═══════ */}
-      {showcaseFestivals.length > 0 && (
-        <section className="home__fest">
-          <div className="home__fest-head">
-            <div>
-              <h2 className="section-title">
-                {t('home.ongoingTitle')}
-              </h2>
-              <p className="section-sub">
-                {t('home.ongoingSubtitle')}
-              </p>
-            </div>
-            <Link to="/festivals" className="btn-text">
-              {t('home.viewMore')}
-            </Link>
-          </div>
-          <div className="home__fest-grid">
-            {showcaseFestivals.slice(0, 6).map((f) => {
-              const status = festivalStatus(f, toYmdLocal(new Date()))
-              const ended = status === 'ended'
-              return (
-                <Link
-                  key={f.id}
-                  to={`/festivals/${f.id}`}
-                  state={{ festival: f }}
-                  className={clsx(
-                    'card-hover home__fest-card',
-                    ended && 'home__fest-card--ended',
-                  )}
-                >
-                  <div className="home__fest-media">
-                    <Thumbnail src={f.thumbnail} alt={f.name} category="festival" compact />
-                  </div>
-                  <div className="home__fest-body">
-                    <div className="home__fest-badges">
-                      <CategoryBadge category="festival" lang={lang} />
-                      <StatusBadge status={status} />
-                    </div>
-                    <h3 className="card-title home__fest-name">{f.name}</h3>
-                    <p
-                      className={clsx(
-                        'home__fest-dates',
-                        ended ? 'home__fest-dates--ended' : 'home__fest-dates--active',
-                      )}
-                    >
-                      {prettyYmd(f.eventStartDate)} ~ {prettyYmd(f.eventEndDate)}
-                    </p>
-                    <p className="home__fest-address">{f.address}</p>
-                  </div>
-                </Link>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
-      </div>
-
       {/* ═══════ Generating overlay — 코스 생성 중 단계 노출 (빌더 모달 밖에서 호출될 때만) ═══════ */}
-      {generating && !builderOpen && (
+      {generating && !builder && (
         <div
           role="status"
           aria-live="polite"
@@ -849,134 +681,6 @@ export default function Home() {
         </div>
       )}
     </div>
-  )
-}
-
-/** 큐레이션 카드 — 클릭하면 곧바로 코스 생성. */
-
-function CuratedCard({
-  c,
-  lang,
-  onPick,
-  disabled,
-}: {
-  c: CuratedCourse
-  lang: Lang
-  onPick: (c: CuratedCourse) => void
-  disabled?: boolean
-}) {
-  const { t } = useTranslation()
-  const tr = c.i18n[lang]
-  const sgNames = c.sigunguCodes
-    .map((code) => SIGUNGUS.find((s) => s.code === code)?.[lang])
-    .filter(Boolean)
-    .join(' · ')
-  const [thumb, setThumb] = useState<string | undefined>()
-
-  // TourAPI 로 첫 거점 sigungu 의 대표 장소 사진을 한 장 가져와 카드 헤더에 노출.
-  // 실패하면 그냥 accent strip 폴백.
-  useEffect(() => {
-    let cancelled = false
-    void searchPlaces({ sigunguCode: c.sigunguCodes[0], lang, numOfRows: 8 })
-      .then((res) => {
-        if (cancelled) return
-        const first = res.items.find((p) => !!p.thumbnail)
-        if (first?.thumbnail) setThumb(first.thumbnail)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [c.sigunguCodes, lang])
-
-  return (
-    <button
-      type="button"
-      onClick={() => onPick(c)}
-      disabled={disabled}
-      className="group card-hover curated-card"
-    >
-      <div
-        className="curated-card__media"
-        style={{ backgroundColor: c.accent }}
-      >
-        {thumb ? (
-          <img
-            src={thumb}
-            alt=""
-            aria-hidden
-            loading="lazy"
-            className="curated-card__img"
-          />
-        ) : (
-          <>
-            <div
-              className="curated-card__gradient"
-              style={{
-                background: `linear-gradient(135deg, ${c.accent} 0%, ${c.accent}cc 55%, ${c.accent}77 100%)`,
-              }}
-              aria-hidden
-            />
-            <span
-              aria-hidden
-              className="curated-card__emoji"
-            >
-              {(() => {
-                const first = c.themes[0]
-                const def = CATEGORIES.find((x) => x.id === first)
-                const Icon = def?.icon ?? PinIcon
-                return <Icon width={26} height={26} />
-              })()}
-            </span>
-          </>
-        )}
-        <div className="curated-card__scrim" aria-hidden />
-        {sgNames && (
-          <span className="curated-card__region">
-            {sgNames}
-          </span>
-        )}
-      </div>
-      <div className="curated-card__body">
-        <div className="curated-card__themes">
-          {c.themes.slice(0, 3).map((tid) => {
-            const def = CATEGORIES.find((x) => x.id === tid)
-            if (!def) return null
-            return (
-              <span
-                key={tid}
-                title={def.label[lang]}
-                className="curated-card__theme"
-                aria-label={def.label[lang]}
-              >
-                <def.icon width={13} height={13} aria-hidden />
-              </span>
-            )
-          })}
-          <span className="curated-card__badge">
-            {curatedDurationLabel(c.duration, t)}
-          </span>
-        </div>
-        <h3 className="curated-card__title">
-          {tr.title}
-        </h3>
-        <p className="curated-card__desc">{tr.desc}</p>
-        <div className="curated-card__meta">
-          <div className="curated-card__tags">
-            <span className="badge-soft">{PROFILE_LABELS[c.profile][lang]}</span>
-            <span className="badge-soft">{t(`duration.${durKey(c.duration)}`)}</span>
-            {sgNames && (
-              <span className="curated-card__sg">{sgNames}</span>
-            )}
-          </div>
-          <div className="curated-card__apply-row">
-            <span className="curated-card__apply">
-              {t('curated.apply')} →
-            </span>
-          </div>
-        </div>
-      </div>
-    </button>
   )
 }
 
@@ -1015,30 +719,6 @@ function buildSummary({
   return parts.join(' · ')
 }
 
-function StatusBadge({ status }: { status: 'ongoing' | 'upcoming' | 'ended' }) {
-  const { t } = useTranslation()
-  const styles: Record<typeof status, string> = {
-    ongoing: 'status-badge--ongoing',
-    upcoming: 'status-badge--upcoming',
-    ended: 'status-badge--ended',
-  } as const
-  const dotStyles: Record<typeof status, string> = {
-    ongoing: 'status-dot--ongoing',
-    upcoming: 'status-dot--upcoming',
-    ended: 'status-dot--ended',
-  } as const
-  return (
-    <span className={clsx('status-badge', styles[status])}>
-      <span className={clsx('status-dot', dotStyles[status])} aria-hidden />
-      {t(`festivals.${status}`)}
-    </span>
-  )
-}
-
-function durKey(d: CuratedCourse['duration']): string {
-  return d === '1n2d' ? 'n1d2' : d === '2n3d' ? 'n2d3' : d
-}
-
 function todayPlusYmd(days: number): string {
   const d = new Date()
   d.setDate(d.getDate() + days)
@@ -1057,6 +737,13 @@ function rangeNights(r: DateRange): number {
   const b = new Date(r.end)
   const ms = b.getTime() - a.getTime()
   return Math.max(0, Math.round(ms / 86400000))
+}
+
+/** 시·군별 순위 목록을 번갈아 합친다 — 여러 거점일 때 한 시·군이 상위를 독차지하지 않게. */
+function interleave(lists: string[][]): string[] {
+  const out: string[] = []
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i])
+  return out
 }
 
 /** date input 을 Delete 로 비우면 value='' — NaN 박 표시·Invalid Date 전파를 막는다. */
@@ -1110,11 +797,6 @@ function suggestSigungu(profiles: CourseProfile[]): number[] {
   if (profiles.includes('temple_healing')) return [2, 14]
   // known_gb/한옥/체험/빈 — 안동·경주 두 거점으로 유명 장소 범위 확보
   return [11, 2]
-}
-
-function prettyYmd(ymd: string) {
-  if (!ymd || ymd.length !== 8) return ymd
-  return `${ymd.slice(0, 4)}.${ymd.slice(4, 6)}.${ymd.slice(6, 8)}`
 }
 
 function toYmdLocal(d: Date): string {

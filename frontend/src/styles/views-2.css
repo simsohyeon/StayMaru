@@ -27,6 +27,8 @@
   .cr-head__icon-btn {@apply inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-md text-muted transition-colors hover:bg-canvas-soft hover:text-ink}
   .cr-head__icon-btn--on {@apply bg-ink text-canvas hover:bg-body-strong hover:text-canvas}
   .cr-head__icon-btn--saved {@apply text-primary hover:text-primary-active}
+  .cr-head__save {@apply ml-1 inline-flex h-11 md:h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-caption font-semibold text-on-primary transition-colors hover:bg-primary-active}
+  .cr-head__save--saved {@apply bg-canvas-soft text-muted hover:bg-canvas-soft}
     /* 편집 모드 입력 — 받침이 잘리지 않도록 줄높이와 세로 여백을 넉넉히 준다. */
   .course-result__title-input {@apply -ml-2 min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 text-display-lg leading-[1.4] text-ink placeholder:text-muted-soft transition-colors hover:bg-canvas-soft focus:bg-canvas-soft focus:outline-none}
     /* 연필 버튼 — 제목 오른쪽에 붙되 터치 영역은 44px 로. */
@@ -109,9 +111,18 @@
   .score-bar__hint {@apply mt-2 text-caption text-muted-soft break-keep}
 
   /* 날짜별 일정표 헤더 — DAY 구분선. */
-  .cr-day {@apply flex items-center gap-3 pt-5 pb-1 first:pt-0}
-  .cr-day__label {@apply font-mono text-caption font-semibold uppercase tracking-[0.6px] text-primary}
-  .cr-day__meta {@apply text-caption text-muted-soft whitespace-nowrap}
+  .cr-day {@apply flex flex-wrap items-center gap-x-3 gap-y-1 pt-5 pb-1 first:pt-0}
+  .cr-day__label {@apply font-mono text-caption font-semibold uppercase tracking-[0.6px] text-primary whitespace-nowrap}
+  .cr-day__meta {@apply text-caption text-muted-soft}
+  .now__answer-note {@apply block mt-1 text-body-sm font-normal text-muted}
+  .insights__today {@apply mb-8 rounded-lg border border-hairline bg-card p-5 md:p-7}
+  .cr-note {@apply mt-3 text-caption text-muted-soft}
+  .cr-meal {@apply mt-1 mb-2 flex flex-wrap items-center gap-2 rounded-md bg-canvas-soft px-3 py-2}
+  .cr-meal__label {@apply text-caption font-semibold text-muted}
+  .cr-meal__item {@apply inline-flex flex-col items-start rounded-md border border-hairline bg-white px-2.5 py-1.5 text-left text-caption text-muted-soft hover:border-hairline-strong}
+  .cr-meal__item b {@apply font-semibold text-ink}
+  .fest-official {@apply block text-caption font-normal text-muted-soft}
+  .cr-note--warn {@apply text-primary}
   .cr-day__rule {@apply h-px flex-1 bg-hairline}
 
   /* 코스 방문지 행 — 항상 편집 가능(드래그·상세이동·투표·삭제 통합) */

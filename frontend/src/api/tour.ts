@@ -1,9 +1,10 @@
 import axios from 'axios'
 import { cachedFetch } from '@/lib/cache'
 import { CATEGORY_MAP } from '@/constants/categories'
-import { GB_AREA_CODE } from '@/constants/sigungu'
+import { GB_AREA_CODE, GB_LDONG_AREA_CD, findSigungu } from '@/constants/sigungu'
 import { fetchStandardFestivalsGB, normalizeName } from './standardFestival'
 import type { CategoryId, Festival, Lang, LatLng, Place } from '@/types/domain'
+import { MANUAL_FESTIVAL_NAMES, festivalNameKey, parseTranslatedTitle } from '@/lib/festivalStd'
 import { cleanHtml, extractHomepage, forceHttps, inferCategory, isAllowedItem, mapToPlace, type TourApiItem } from '@/lib/placeMapping'
 import { isoToYmd, shiftYmd } from '@/lib/ymd'
 
@@ -243,20 +244,113 @@ async function callTour(
   // 호출자가 명시하지 않으면 기본 numOfRows=30 / pageNo=1
   if (!('numOfRows' in params)) query.numOfRows = '30'
   if (!('pageNo' in params)) query.pageNo = '1'
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && v !== '') query[k] = String(v)
-  }
   // 일시적 실패(네트워크·업스트림 5xx)는 곧바로 오류 화면으로 보내지 않고 물러섰다 다시 부른다.
   // 표준데이터 쪽(standardFestival.ts)이 이미 쓰던 방식을 관광 API 에도 맞춘다.
   // 한도 초과·권한 문제는 다시 불러도 결과가 같고 한도만 더 태우므로 재시도하지 않는다.
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await callTourOnce(fullPath, query)
-    } catch (err) {
-      if (attempt >= TOUR_RETRIES || classifyError(err) !== 'network') throw err
-      await new Promise((r) => setTimeout(r, TOUR_RETRY_BASE_MS * (attempt + 1)))
+  // 외국어 서비스(Eng·Jpn·Chs)는 콘텐츠 타입 번호가 다르다(관광지 12→76 등). 한국어 번호로 조회하면 0건이라
+  // 영·일·중 화면에서 카테고리 필터가 전부 비어 나왔다. 요청은 외국어 번호로, 응답은 한국어 번호로 되돌린다.
+  const foreign = !fullPath.startsWith('Kor')
+  const once = async (ps: TourParams): Promise<TourApiResponse> => {
+    const q = { ...query }
+    for (const [k, v] of Object.entries(ps)) {
+      if (v !== undefined && v !== null && v !== '') q[k] = String(v)
+    }
+    if (foreign && q.contentTypeId) q.contentTypeId = KO_TO_FOREIGN_CT[q.contentTypeId] ?? q.contentTypeId
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await callTourOnce(fullPath, q)
+        if (foreign) {
+          for (const it of pickItems(res)) {
+            if (it.contenttypeid) it.contenttypeid = FOREIGN_TO_KO_CT[it.contenttypeid] ?? it.contenttypeid
+          }
+        }
+        return res
+      } catch (err) {
+        if (attempt >= TOUR_RETRIES || classifyError(err) !== 'network') throw err
+        await new Promise((r) => setTimeout(r, TOUR_RETRY_BASE_MS * (attempt + 1)))
+      }
     }
   }
+  const variants = toLdongParams(params)
+  if (variants.length === 1) return once(variants[0])
+  // 포항시(남구·북구)처럼 법정동 코드가 둘인 시·군 — 구별로 첫 장부터 요청 페이지 끝까지 받아
+  // 제목순으로 합친 뒤 해당 페이지만 잘라 낸다(구별 페이지를 그대로 이으면 한 페이지가 2배가 된다).
+  const rows = Number(params.numOfRows ?? 30)
+  const page = Number(params.pageNo ?? 1)
+  const results = await Promise.all(variants.map((v) => once({ ...v, pageNo: 1, numOfRows: rows * page })))
+  const merged = results
+    .flatMap(pickItems)
+    .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '', 'ko'))
+    .slice(rows * (page - 1), rows * page)
+  const body = results[0].response?.body
+  return {
+    response: {
+      header: results[0].response?.header,
+      body: {
+        ...(typeof body === 'string' ? {} : body),
+        items: { item: merged },
+        totalCount: results.reduce(
+          (n, r) => n + Number((typeof r.response?.body !== 'string' && r.response?.body?.totalCount) || 0),
+          0,
+        ),
+      },
+    },
+  }
+}
+
+type TourParams = Record<string, string | number | undefined>
+
+/** 콘텐츠 타입 번호 — 한국어 서비스 → 외국어 서비스(Eng·Jpn·Chs 공통). */
+const KO_TO_FOREIGN_CT: Record<string, string> = {
+  '12': '76', // 관광지
+  '14': '78', // 문화시설
+  '15': '85', // 축제·행사
+  '28': '75', // 레포츠
+  '32': '80', // 숙박
+  '38': '79', // 쇼핑
+  '39': '82', // 음식점
+}
+const FOREIGN_TO_KO_CT: Record<string, string> = Object.fromEntries(
+  Object.entries(KO_TO_FOREIGN_CT).map(([ko, fo]) => [fo, ko]),
+)
+
+/**
+ * 구(舊) 분류 cat3 → 신(新) 분류 lclsSystm. 값이 4자리면 중분류까지만 건다.
+ * 관광 API 가 지역은 법정동 코드(lDongRegnCd), 분류는 lclsSystm 체계로 옮겨 가면서 구 코드(areaCode·cat3)는
+ * 일부 항목에만 남았다 — 구 코드로 조회하면 경북 3,100여 곳 중 310곳만 온다(서원 117→3, 사찰 139→5).
+ */
+const CAT3_TO_LCLS: Record<string, string> = {
+  B02011600: 'AC030200', // 한옥스테이
+  A02010800: 'HS030100', // 불교(사찰)
+  A02030200: 'EX010100', // 전통문화체험
+  A02030100: 'EX030100', // 체험마을
+  A04010200: 'SH060200', // 상설시장
+  A05020100: 'FD01',     // 한식
+  A05020900: 'FD05',     // 카페·찻집
+  A05020200: 'FD020300', // 서양식
+  A05020400: 'FD020100', // 중식
+  A05020300: 'FD020200', // 일식
+}
+
+/**
+ * 경북(areaCode=35) 조회를 법정동·신분류 파라미터로 바꾼다. 호출부는 구 코드 그대로 두고 여기 한 곳에서만 옮긴다.
+ * 전국 검색(areaCode 없음)·상세 조회는 그대로 통과. 법정동 코드가 둘인 시·군(포항)은 요청이 둘로 나뉜다.
+ */
+function toLdongParams(params: TourParams): TourParams[] {
+  if (Number(params.areaCode) !== GB_AREA_CODE) return [params]
+  const { sigunguCode, cat3, ...rest } = params
+  const out: TourParams = { ...rest, lDongRegnCd: GB_LDONG_AREA_CD }
+  // 구 코드는 신 코드와 함께 보내면 교집합으로 좁혀지므로 반드시 뗀다.
+  for (const k of ['areaCode', 'cat1', 'cat2']) delete out[k]
+  const lcls = cat3 ? CAT3_TO_LCLS[String(cat3)] : undefined
+  if (lcls) {
+    out.lclsSystm1 = lcls.slice(0, 2)
+    out.lclsSystm2 = lcls.slice(0, 4)
+    if (lcls.length > 4) out.lclsSystm3 = lcls
+  }
+  const ldongs = sigunguCode ? (findSigungu(Number(sigunguCode))?.ldong ?? []) : []
+  if (ldongs.length === 0) return [out]
+  return ldongs.map((l) => ({ ...out, lDongSignguCd: l.slice(GB_LDONG_AREA_CD.length) }))
 }
 
 /** 재시도 한 번 분량 — 배칭을 거쳐 한 번 부르고 응답을 해석한다. */
@@ -338,6 +432,8 @@ export interface SearchParams {
   pageNo?: number
   /** items per page (default 30) */
   numOfRows?: number
+  /** 카테고리·검색어 없는 기본 목록에서 맛집을 뺀다 — 전통문화 장소만. 맛집은 '맛집' 카테고리로 따로 본다. */
+  culturalOnly?: boolean
 }
 
 export interface SearchResult {
@@ -345,6 +441,8 @@ export interface SearchResult {
   totalCount: number
   pageNo: number
   numOfRows: number
+  /** 업스트림이 알려 준 걸러내기 전 전체 건수 — 전체를 훑을 때 몇 쪽까지 받을지 정하는 데 쓴다. */
+  rawTotalCount?: number
   /** API 호출이 실패해 빈 결과가 반환된 경우의 원인 코드 (성공 시 undefined). */
   error?: TourErrorKind
 }
@@ -373,12 +471,42 @@ function classifyError(err: unknown): TourErrorKind {
 }
 
 /**
+ * 기본 탐색 목록 — 맛집을 뺀 전통문화 장소. 업스트림은 유형을 '제외'하는 조건이 없어,
+ * 범위 전체를 1,000건씩 받아(쪽마다 캐시) 걸러 낸 뒤 여기서 쪽을 자른다. 건수도 걸러 낸 뒤의 정확한 값이다.
+ * ponytail: 경북 전체는 첫 진입에 4회 호출(약 3,100건). 장소가 수만 건으로 늘면 서버 색인으로 옮길 것.
+ */
+async function searchCulturalPlaces(p: SearchParams, pageNo: number, numOfRows: number): Promise<SearchResult> {
+  const CHUNK = 1000
+  const page = (n: number) => searchPlaces({ ...p, culturalOnly: false, pageNo: n, numOfRows: CHUNK })
+  const first = await page(1)
+  const pages = Math.ceil((first.rawTotalCount ?? 0) / CHUNK)
+  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => page(i + 2)))
+  const all = [first, ...rest]
+  const items = all.flatMap((r) => r.items).filter((x) => x.category !== 'restaurant')
+  const offset = (pageNo - 1) * numOfRows
+  return {
+    items: items.slice(offset, offset + numOfRows),
+    totalCount: items.length,
+    pageNo,
+    numOfRows,
+    error: all.find((r) => r.error)?.error,
+  }
+}
+
+/** 검색어가 %·_ 뿐인가 — 업스트림이 와일드카드로 받아 '%%' 에 전체 목록을 돌려준다. 그런 검색은 0건으로 본다. */
+function isWildcardOnly(keyword?: string): boolean {
+  return !!keyword?.trim() && !keyword.replace(/[%_\s]/g, '')
+}
+
+/**
  * FR-13, FR-14, FR-22 — 지역/카테고리/키워드 통합 탐색 (페이징 포함).
  * API 가 cat3 를 하나만 받으므로, cat3Aliases 가 있으면 cat3 별 호출 후 contentid dedupe → 클라 페이징.
  */
 export async function searchPlaces(p: SearchParams): Promise<SearchResult> {
   const pageNo = p.pageNo ?? 1
   const numOfRows = p.numOfRows ?? 30
+  if (isWildcardOnly(p.keyword)) return { items: [], totalCount: 0, pageNo, numOfRows }
+  if (p.culturalOnly && !p.category && !p.keyword?.trim()) return searchCulturalPlaces(p, pageNo, numOfRows)
   const cat = p.category ? CATEGORY_MAP[p.category] : undefined
   // cat3 직접 지정(예: 맛집 음식종류)이 있으면 그것만 사용. 없으면 카테고리 정의의 cat3.
   const effectiveCat3 = p.cat3 ?? cat?.cat3
@@ -453,12 +581,15 @@ export async function searchPlaces(p: SearchParams): Promise<SearchResult> {
           callTour('searchKeyword2', { ...common }, p.lang).catch(() => null),
         ])
         const merged = new Map<string, TourApiItem>()
+        const sgName = p.sigunguCode ? findSigungu(p.sigunguCode)?.ko : undefined
         for (const it of pickItems(regional)) {
           if (it.contentid && isAllowedItem(it)) merged.set(it.contentid, it)
         }
         for (const it of national ? pickItems(national) : []) {
           const inGB = it.areacode === String(GB_AREA_CODE) || (it.addr1 ?? '').includes('경상북도')
-          if (it.contentid && inGB && !merged.has(it.contentid) && isAllowedItem(it)) {
+          // 전국 보강분에도 시·군 필터를 건다 — 빠지면 어느 시·군을 골라도 경북 전체가 섞여 나온다.
+          const inSigungu = !sgName || (it.addr1 ?? '').includes(sgName)
+          if (it.contentid && inGB && inSigungu && !merged.has(it.contentid) && isAllowedItem(it)) {
             merged.set(it.contentid, it)
           }
         }
@@ -513,6 +644,7 @@ export async function searchPlaces(p: SearchParams): Promise<SearchResult> {
       return {
         items: items.map((it) => mapToPlace(it, p.category ?? inferCategory(it), p.lang)),
         totalCount,
+        rawTotalCount: rawTotal,
         pageNo,
         numOfRows,
       }
@@ -602,6 +734,7 @@ export async function countPlaces(p: {
 export async function searchAccessiblePlaces(p: SearchParams): Promise<SearchResult> {
   const pageNo = p.pageNo ?? 1
   const numOfRows = p.numOfRows ?? 30
+  if (isWildcardOnly(p.keyword)) return { items: [], totalCount: 0, pageNo, numOfRows }
   const cat = p.category ? CATEGORY_MAP[p.category] : undefined
   const cat3List: string[] = cat?.cat3Aliases ?? (cat?.cat3 ? [cat.cat3] : [])
   const isMultiCat3 = cat3List.length > 1
@@ -770,7 +903,9 @@ export async function searchAround(center: LatLng, radiusM: number, lang: Lang):
       try {
         const res = await callTour(
           'locationBasedList2',
-          { mapX: center.lng, mapY: center.lat, radius: radiusM, arrange: 'E' },
+          // numOfRows 를 안 주면 기본 30건(거리순)만 온다 — 도심에서는 30건이 전부 5km 안이라
+          // 반경을 10·20km 로 넓혀도 결과가 그대로였다.
+          { mapX: center.lng, mapY: center.lat, radius: radiusM, arrange: 'E', numOfRows: 200 },
           lang,
         )
         // 반경 검색은 전국 대상이라 대구·울산 등 인접 지역이 섞인다 — 경북(areacode 35 또는 주소) 만 남긴다.
@@ -799,12 +934,12 @@ export async function searchFestivals(
   lang: Lang,
   range?: { startYmd: string; endYmd: string },
 ): Promise<Festival[]> {
-  const cacheKey = `festivals-std-region:${lang}:${range?.startYmd ?? ''}:${range?.endYmd ?? ''}`
+  const cacheKey = `festivals-std-region:v4:${lang}:${range?.startYmd ?? ''}:${range?.endYmd ?? ''}`
   return cachedFetch(
     cacheKey,
     async () => {
       // 실패는 throw 로 전파 — 호출부(축제 목록)가 "결과 없음"이 아니라 재시도 버튼을 보여야 한다.
-      const items = await fetchStandardFestivalsGB(lang)
+      const items = await withTranslatedNames(await fetchStandardFestivalsGB(lang), lang)
       const enriched = await enrichMissingImages(items, lang)
 
       if (range) {
@@ -819,6 +954,40 @@ export async function searchFestivals(
     undefined,
     (r) => r.length > 0,
   )
+}
+
+/**
+ * 외국어 화면용 축제명 — 표준데이터는 한국어뿐이라, 외국어 관광정보의 축제 목록에서 번역명을 가져와 붙인다.
+ * 외국어 제목이 "번역명 (한국어 공식명)" 꼴이라 공식명으로 대조한다. 등록되지 않은 축제는 번역명 없이 둔다.
+ */
+async function withTranslatedNames(list: Festival[], lang: Lang): Promise<Festival[]> {
+  if (lang === 'ko') return list
+  const pairs = await cachedFetch(
+    `festival-names:${lang}`,
+    async () => {
+      const res = await callTour(
+        'searchFestival2',
+        { areaCode: GB_AREA_CODE, eventStartDate: `${new Date().getFullYear()}0101`, arrange: 'A', pageNo: 1, numOfRows: 200 },
+        lang,
+      )
+      return pickItems(res).flatMap((it): [string, string][] => {
+        const t = parseTranslatedTitle(it.title ?? '')
+        return t ? [[festivalNameKey(t.korean), t.translated]] : []
+      })
+    },
+    undefined,
+    (r) => r.length > 0,
+  ).catch(() => [] as [string, string][])
+  const byKey = new Map(pairs)
+  return list.map((f) => {
+    const key = festivalNameKey(f.name)
+    // 정확히 같거나, 한쪽이 다른 쪽을 품는 경우까지("경북영주 풍기인삼축제" ⊃ "영주 풍기인삼축제"). 짧은 키는 오매칭이라 5자 이상만.
+    const translatedName =
+      byKey.get(key) ??
+      pairs.find(([k]) => k.length >= 5 && key.length >= 5 && (key.includes(k) || k.includes(key)))?.[1] ??
+      MANUAL_FESTIVAL_NAMES[key]?.[lang]
+    return translatedName ? { ...f, translatedName } : f
+  })
 }
 
 /**
@@ -958,7 +1127,7 @@ export async function loadPlaceById(id: string, lang: Lang): Promise<Place | nul
  */
 export async function loadFestivalById(id: string, lang: Lang): Promise<Festival | null> {
   if (id.startsWith('std-')) {
-    const list = await fetchStandardFestivalsGB(lang).catch(() => [] as Festival[])
+    const list = await fetchStandardFestivalsGB(lang).then((l) => withTranslatedNames(l, lang)).catch(() => [] as Festival[])
     const found = list.find((f) => f.id === id)
     if (found) return found
     // 목록에 없으면(과거 인스턴스 등) id 에 박힌 시작일이라도 살린다.

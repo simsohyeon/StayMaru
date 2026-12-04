@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import QRCode from 'qrcode'
 import clsx from 'clsx'
 import type { Course } from '@/types/domain'
-import { useCollab } from '@/stores/collab'
+import { askRoomSaveLimit, isCurrentCourseSaved, useCollab } from '@/stores/collab'
 import { isCollabConfigured } from '@/lib/supabase'
 import { toast } from '@/stores/toasts'
 import { LinkIcon, ClipboardIcon, KeyIcon, QrIcon } from '@/components/icons'
@@ -18,6 +19,7 @@ import { LinkIcon, ClipboardIcon, KeyIcon, QrIcon } from '@/components/icons'
  */
 export default function CollabPanel({ course, shareUrl }: { course: Course; shareUrl: string }) {
   const { t } = useTranslation()
+  const nav = useNavigate()
   const me = useCollab((s) => s.me)
   const code = useCollab((s) => s.code)
   const status = useCollab((s) => s.status)
@@ -82,10 +84,12 @@ export default function CollabPanel({ course, shareUrl }: { course: Course; shar
     if (busy || !ensureName()) return
     setBusy(true)
     try {
-      const { result, code: newCode } = await createRoom(course)
+      const { result, code: newCode, saved } = await createRoom(course)
       if (result === 'ok' && newCode) {
         await copyCode(newCode)
-        toast(t('collab.created'), { type: 'success', duration: 4000 })
+        // 한도에 걸리면 성공 토스트 대신 안내 — 방은 만들어졌고 개인 저장만 안 됐다.
+        if (saved) toast(t('collab.created'), { type: 'success', duration: 4000 })
+        else void askRoomSaveLimit(t).then((go) => go && nav('/my'))
       } else {
         toast(t('collab.createFailed'), { type: 'error' })
       }
@@ -103,7 +107,8 @@ export default function CollabPanel({ course, shareUrl }: { course: Course; shar
       const result = await joinRoom(raw)
       if (result === 'ok') {
         setJoinDraft('')
-        toast(t('collab.joined'), { type: 'success' })
+        if (isCurrentCourseSaved()) toast(t('collab.joined'), { type: 'success' })
+        else void askRoomSaveLimit(t, 'join').then((go) => go && nav('/my'))
       } else if (result === 'not-found') {
         toast(t('collab.notFound'), { type: 'error' })
       } else {

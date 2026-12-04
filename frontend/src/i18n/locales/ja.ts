@@ -28,6 +28,8 @@ export default {
       ongoingSubtitle: '今週と来月、慶尚北道のあちこちで開かれる祭り。コースに自然に組み込みます。',
       viewMore: 'もっと見る →',
       autoSigunguToast: '拠点が未指定のため、{{names}} を中心にコースを作成します。',
+
+      maxNightsToast: '一度に作れるのは6泊7日までです。最初の7日間でコースを作りました。',
       heroTitleNew1: 'ゆっくり、',
       heroTitleNew2: '慶北。',
       heroSubtitleNew: 'チャットボットの質問にいくつか答えるだけでコースを作ります。または下のおすすめコースから始めましょう。',
@@ -100,6 +102,23 @@ export default {
       hourOnly: '{{h}}時間',
       dayAll: '全体',
       dayNth: '{{n}}日目',
+
+      mealTitle: '食事の候補',
+
+      mealNear: '{{name}}から{{km}}km',
+
+      saved: '保存済み',
+
+      savedToast: 'マイトリップに保存しました。',
+
+      saveLimit: 'コースは最大{{max}}件まで保存できます。マイトリップでコースを1件削除してから、もう一度保存してください。',
+
+      saveLimitGo: 'マイトリップへ移動',
+
+      unsavedNote: 'このコースはまだ保存されていません。この端末に一時保管されており、「保存」を押すとマイトリップに追加されます。',
+      dayTime: '移動 約{{travel}} · 滞在 約{{stay}}',
+      estimateNote: '移動時間は直線距離に道路補正を加えた車での目安、滞在時間は施設タイプ別の平均です。営業時間・休業日は反映されていないため、訪問前に各スポットでご確認ください。',
+      sparseNote: 'この地域で見つかったスポットが少なく、予定の空く日があります。近隣の市・郡を追加するか、期間を短くしてみてください。',
       dayFilter: '日別に地図を見る',
       visited: '訪問先',
       visitedUnit: '箇所',
@@ -112,6 +131,9 @@ export default {
       empty: 'まだコースがありません。作成してください。',
       generating: 'コースを作成中…',
       generateFailed: 'コースを作成できませんでした。通信状態を確認して、もう一度お試しください。',
+      partialData: '一部の観光情報を取得できなかったため、取得できた場所だけでコースを作りました。しばらくしてから作り直すと、より多彩になります。',
+
+      dataUnavailable: '観光情報を読み込めなかったため、コースを作成できませんでした。しばらくしてからもう一度お試しください。',
       reorderHint: 'ドラッグで順番を変更',
       addPlace: '場所を追加',
       remove: '削除',
@@ -149,7 +171,7 @@ export default {
     explore: {
       title: 'カテゴリー',
       keywordPlaceholder: '韓屋・書院・寺・タルチュム・伽耶…',
-      sortPopular: '人気順',
+      sortPopular: '名前順',
       sortLabel: '並び替え',
       sortDistance: '距離順',
       sortQuiet: '静かさ順',
@@ -222,7 +244,7 @@ export default {
       generateFromFavorites: 'お気に入りからコース作成',
       empty: 'まだ何もありません。',
       emptyCourses: '保存したコースはまだありません。コースを作成して保存しましょう。',
-      notEnough: 'お気に入りが少ないため、近隣の場所を自動で追加しました。',
+      notEnough: 'お気に入りの場所だけでコースを作ります。3か所以上で充実したコースになります。',
       unsave: '解除',
       remove: '削除',
       savedToast: 'お気に入りに追加しました。マイ旅行 > お気に入りで確認できます。',
@@ -265,6 +287,10 @@ export default {
       unitCourse: '件',
       festivalHint: '開催中 {{ongoing}} · 予定 {{upcoming}}',
       lastSaved: '最終保存 {{date}}',
+
+      draftTitle: '未保存の最新コース',
+
+      draftHint: '一時保管中 · タップして続きを見る',
       viewAll: 'すべて {{n}} →',
       settingsRow: '設定・お知らせ',
       emptyBody: 'まだお気に入りの場所・祭りや保存したコースがありません。カテゴリで気になる場所に星を付けて集めましょう。',
@@ -308,6 +334,8 @@ export default {
       apiQuota: '本日の観光情報APIの利用上限に達したため、新しい情報を読み込めません。明日またご利用ください。',
       crashedTitle: '画面を読み込めませんでした',
       crashedDesc: '一時的な問題かもしれません。再読み込みするかホームに戻ってください。',
+      notFoundTitle: 'ページが見つかりません',
+      notFoundDesc: 'アドレスが変更されたか、存在しないページです。ホームからお探しください。',
       updatedTitle: '新しいバージョンがあります',
       updatedDesc: 'アプリが更新されました。再読み込みすると最新の画面に進みます。',
       placeNotFound: 'スポット情報を取得できませんでした。',
@@ -501,6 +529,10 @@ export default {
       startTitle: '友だちと一緒にコース作り',
       startSubtitle: 'コースを先に作る必要はありません。空のコースで始めてコースキーで友だちを招待すれば、ログインなしでリアルタイムに一緒に場所を埋めていけます。',
       startEmpty: '空のコースで一緒に始める',
+
+      roomSaveLimit: '一緒に作るルームを作成しました。マイトリップの保存コースが{{max}}件のため、このコースはルームでのみ見られます。',
+
+      joinSaveLimit: '一緒に作るルームに参加しました。マイトリップの保存コースが{{max}}件のため、このコースはルームでのみ見られます。',
       startHint: 'コースキー(GB-XXXXX)1つで友だちとリアルタイム共同編集 — リレーで場所追加、ハート投票まで。',
       newCourseTitle: 'みんなのコース',
       emptyTitle: '一緒に埋めましょう',
@@ -613,9 +645,51 @@ export default {
         answerQuiet: 'この週末は<1>{{quiet}}</1>が静かです。',
         answerBusy: '<2>{{busy}}</2>はいつも通り、<2>{{fest}}</2>は祭りで混み合います。',
         answerBusyNoFest: '<2>{{busy}}</2>はいつも通り混み合います。',
+
+        answerRainWide: '今週末は慶北の大部分で雨の予報のため、雨を避けずに静かな順で選びました。',
+
+        answerSkippedRain: 'より静かな{{names}}{{j}}は雨の予報(降水確率60%以上)のため除きました。',
+
+        countFail: 'スポット情報を読み込めませんでした。しばらくしてからもう一度開いてください。',
+
+        q3NoFest: '今週末に開かれる祭りはありません。',
         rankTop: '{{total}}市郡で最も静か',
         rankNth: '{{n}}番目に静か',
         ofMax: '{{name}}の1/{{n}}',
+
+        weekendLabel: '週末の混雑',
+
+        weekendX: '平日の{{n}}倍',
+
+        weekendSame: '平日とほぼ同じ',
+
+        trendLabel: '最近の動き',
+
+        trendVal: '先月より{{pct}}',
+
+        lastYearLabel: '昨年{{month}}',
+
+        surgeTitle: '週末に特に混む地域',
+
+        surgeHint: '平日1日より週末1日の訪問者がずっと多い市・郡です。平日に行くとぐっと静かです。',
+
+        surgeX: '週末{{n}}倍',
+
+        weekdayDaily: '平日1日 {{n}}',
+
+        foreignTitle: '外国人がよく訪れる地域',
+
+        foreignHint: '外国人訪問者数と、域外からの訪問者に占める外国人の割合です。',
+
+        foreignShare: '割合 {{pct}}%',
+
+        pickOther: 'ほかの市・郡を選ぶ',
+
+        weekdayTip: '週末1日 {{we}}、平日1日 {{wd}} — 平日に行くとぐっと静かです。',
+
+        weekdayFlat: '週末1日 {{we}}、平日1日 {{wd}} — 曜日を変えても混雑はほぼ同じです。',
+
+        bdForeign: '外国人 {{pct}}%',
         weather: '週末の天気',
         rain: '降水確率 {{n}}%',
         rainMid: '中期予報 {{n}}%',
@@ -657,7 +731,6 @@ export default {
       },
       visitorsWeek: '週間訪問 {{n}}',
       metricName: '訪問者',
-      source: '韓国観光データラボ · 域外・外国人訪問者（{{ym}} 基準）',
       sourceNoYm: '韓国観光データラボ · 域外・外国人訪問者基準',
       unavailable: '訪問者統計を読み込めませんでした。しばらくしてからもう一度お試しください。',
       placeQuietRank: '静かさ {{rank}} 位 / {{total}}',
@@ -713,12 +786,13 @@ export default {
         reset: '条件をリセット',
         keyword: 'キーワード',
         keywordPlaceholder: 'キーワードを入力',
-        search: '検索する',
+        search: 'すぐ作る',
         generating: 'コース作成中…',
-        infoTitle: '伝統文化の旅を、データでもっと身近に',
+        infoTitle: 'コースを作る',
         infoBody:
           'シンマルは慶尚北道の伝統文化空間を誰でも気軽に楽しめるようお手伝いするサービスです。韓屋・書院・寺院・伝統体験・郷土市場・祭りを拠点・期間・好みで束ね、一つのコースとして設計します。',
         makeCourse: 'コースを作る',
+        hiddenTag: '{{regions}} · 静けさ指数上位',
         statCourses: '厳選コース',
         statSigungu: '慶北の市・郡',
         statCategories: '伝統文化カテゴリ',
@@ -733,7 +807,7 @@ export default {
         mediaTemplestayDesc: '寺院に泊まる\n滞在型プログラム',
         mediaSigungu: '市・郡',
         mediaSigunguDesc: '慶尚北道を構成する\n基礎自治体',
-        popular: '人気コース',
+        popular: 'おすすめコース',
         themeTitle: '好みで選ぶ慶北の伝統文化コース',
         festivalTitle: '祭り・イベント',
         festivalAll: '祭り全{{n}}件',

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { SearchIcon, RouteIcon, HanokIcon, FestivalIcon, TempleIcon, MapIcon, ChevronLeftIcon, ChevronRightIcon } from '../icons'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { fetchGyeongbukVisitors } from '@/api/bigdata'
+import { computeQuietRegions } from '@/lib/hiddenIndex'
 import clsx from 'clsx'
 import { useContent } from '@/stores/content'
 import { SIGUNGUS, findSigungu } from '@/constants/sigungu'
@@ -11,6 +13,7 @@ import Thumbnail from '@/components/Thumbnail'
 import { searchPlaces } from '@/api/tour'
 import { fetchTemples } from '@/api/templestay'
 import { curatedExploreUrl } from '@/lib/exploreUrl'
+import type { CuratedCourse } from '@/constants/curatedCourses'
 import { curatedCourseLabel } from '@/lib/curatedLabel'
 import { curatedPhotoUrls } from '@/lib/curatedPhoto'
 import { fetchGyeongbukAwardPhotos, type AwardPhoto } from '@/api/photoAward'
@@ -59,6 +62,13 @@ function ymd(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+/** 일정표가 감당하는 최대 박수(6박 7일) — Home 의 상한과 같은 값. */
+const MAX_TRIP_NIGHTS = 6
+const plusDays = (iso: string, n: number) => {
+  const ms = Date.parse(iso)
+  return Number.isNaN(ms) ? undefined : new Date(ms + n * 86_400_000).toISOString().slice(0, 10)
+}
+
 /** 출발·도착일 차이를 코스 엔진의 duration 으로 환산. */
 function durationFromRange(start: string, end: string): TripDuration {
   const nights = Math.round(
@@ -100,13 +110,17 @@ export default function KhsDesktopHome({
   lang,
   festivals,
   generating,
-  onGenerate,
+  onCurated,
+  onHidden,
   onSearch,
 }: {
   lang: Lang
   festivals: Festival[]
   generating: boolean
-  onGenerate: () => void
+  /** 추천 코스 항목 — 누른 그 큐레이션 코스를 만든다. */
+  onCurated: (c: CuratedCourse) => void
+  /** 추천 코스의 '숨은 경북' 항목 — 한적 지수 상위 시·군으로 코스를 만든다. */
+  onHidden: (sigunguCodes: number[]) => void
   /** 히어로 검색바 — 조건 그대로 코스를 만든다(모달을 띄우지 않는다). */
   onSearch: (s: HeroSearch) => void
 }) {
@@ -144,15 +158,25 @@ export default function KhsDesktopHome({
     }
   }, [lang])
 
+  // 축제 수치는 상태로 센다 — festivals 에는 종료된 축제도 섞여 있어 length 를 그대로 쓰면
+  // "진행 중 축제 8"(실제 0)처럼 축제 화면과 어긋난다.
+  // ponytail: festivals 는 홈이 8건으로 자른 목록이라 9건 이상은 8로 보인다. 필요해지면 홈에서 전체 집계를 넘길 것.
+  const festCounts = useMemo(() => {
+    const d = new Date()
+    const today = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+    const active = festivals.filter((f) => f.eventEndDate >= today)
+    return { active: active.length, ongoing: active.filter((f) => f.eventStartDate <= today).length }
+  }, [festivals])
+
   /* ── 통계 4종 — 원본 `.user-date` 카운터 자리 ── */
   const stats = useMemo(
     () => [
       { label: t('khs.home.statCourses'), value: curated.length },
       { label: t('khs.home.statSigungu'), value: SIGUNGUS.length },
       { label: t('khs.home.statCategories'), value: CATEGORIES.length },
-      { label: t('khs.home.statFestivals'), value: festivals.length },
+      { label: t('khs.home.statFestivals'), value: festCounts.ongoing },
     ],
-    [curated.length, festivals.length, t],
+    [curated.length, festCounts.ongoing, t],
   )
 
   /* ── 원본 `.card-list` 의 매체유형 카드 5장 — 각 카드가 자기 수치·아이콘을 갖고, 해당 화면으로 이동한다 ── */
@@ -160,11 +184,11 @@ export default function KhsDesktopHome({
     () => [
       { key: t('khs.home.mediaCourse'), desc: t('khs.home.mediaCourseDesc'), value: curated.length, icon: RouteIcon, to: '/themes' },
       { key: t('khs.home.mediaPlace'), desc: t('khs.home.mediaPlaceDesc'), value: placeCount, icon: HanokIcon, to: '/explore' },
-      { key: t('khs.home.mediaFestival'), desc: t('khs.home.mediaFestivalDesc'), value: festivals.length, icon: FestivalIcon, to: '/festivals' },
+      { key: t('khs.home.mediaFestival'), desc: t('khs.home.mediaFestivalDesc'), value: festCounts.active, icon: FestivalIcon, to: '/festivals' },
       { key: t('khs.home.mediaTemplestay'), desc: t('khs.home.mediaTemplestayDesc'), value: templeCount, icon: TempleIcon, to: '/explore?cat=templestay' },
       { key: t('khs.home.mediaSigungu'), desc: t('khs.home.mediaSigunguDesc'), value: SIGUNGUS.length, icon: MapIcon, to: '/insights' },
     ],
-    [curated.length, festivals.length, placeCount, templeCount, t],
+    [curated.length, festCounts.active, placeCount, templeCount, t],
   )
 
   return (
@@ -176,7 +200,8 @@ export default function KhsDesktopHome({
           stats={stats}
           mediaCards={mediaCards}
           generating={generating}
-          onGenerate={onGenerate}
+          onHidden={onHidden}
+          onCurated={onCurated}
         />
         <SectionTheme lang={lang} photos={photos} />
         <SectionFestival festivals={festivals} lang={lang} />
@@ -404,6 +429,7 @@ function SectionVisual({
                 type="date"
                 className="khs-select__field"
                 min={start}
+                max={plusDays(start, MAX_TRIP_NIGHTS)}
                 value={end}
                 onChange={(e) => setEnd(e.target.value)}
               />
@@ -537,16 +563,29 @@ function SectionInfo({
   stats,
   mediaCards,
   generating,
-  onGenerate,
+  onCurated,
+  onHidden,
 }: {
   lang: Lang
   stats: { label: string; value: number }[]
   mediaCards: MediaCard[]
   generating: boolean
-  onGenerate: () => void
+  onCurated: (c: CuratedCourse) => void
+  onHidden: (sigunguCodes: number[]) => void
 }) {
   const { t } = useTranslation()
   const curated = useContent((s) => s.curated)
+  // 숨은 경북 — 데이터랩 방문자 통계의 한적 지수 상위 시·군. 통계가 없으면 항목을 내지 않는다(추정으로 채우지 않는다).
+  const [quietCodes, setQuietCodes] = useState<number[]>([])
+  useEffect(() => {
+    let cancelled = false
+    void fetchGyeongbukVisitors().then((res) => {
+      if (!cancelled && res.status === 'ok') setQuietCodes(computeQuietRegions(res.items).slice(0, 3).map((r) => r.sigunguCode))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const { ref, shown } = useKhsReveal<HTMLElement>(50)
 
   return (
@@ -557,14 +596,10 @@ function SectionInfo({
 
           <div className="khs-photo-card">
             <p className="khs-card-title">{t('khs.home.infoBody')}</p>
-            <button
-              type="button"
-              className="khs-photo-btn"
-              onClick={onGenerate}
-              disabled={generating}
-            >
-              {generating ? t('khs.home.generating') : t('khs.home.makeCourse')}
-            </button>
+            {/* 지역 여러 곳·취향 여러 개까지 고르는 전용 화면으로 보낸다. */}
+            <Link to="/builder" className="khs-photo-btn">
+              {t('khs.home.makeCourse')}
+            </Link>
 
             <div className="khs-user-date">
               {stats.map((s, i) => (
@@ -601,7 +636,7 @@ function SectionInfo({
           <ul className="khs-popular">
             {curated.slice(0, 4).map((c, i) => (
               <li key={c.id}>
-                <button type="button" className="khs-popular__item" onClick={onGenerate}>
+                <button type="button" className="khs-popular__item" onClick={() => onCurated(c)} disabled={generating}>
                   <span className="khs-popular__rank">{i + 1}</span>
                   <span className="khs-popular__body">
                     <b className="khs-popular__name">{c.i18n[lang].title}</b>
@@ -610,6 +645,19 @@ function SectionInfo({
                 </button>
               </li>
             ))}
+            {quietCodes.length > 0 && (
+              <li>
+                <button type="button" className="khs-popular__item" onClick={() => onHidden(quietCodes)} disabled={generating}>
+                  <span className="khs-popular__rank">{Math.min(curated.length, 4) + 1}</span>
+                  <span className="khs-popular__body">
+                    <b className="khs-popular__name">{t('hidden.title')}</b>
+                    <span className="khs-popular__tag">
+                      {t('khs.home.hiddenTag', { regions: quietCodes.map((c) => findSigungu(c)?.[lang] ?? c).join(' · ') })}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            )}
           </ul>
         </div>
       </div>
@@ -803,7 +851,7 @@ function SectionFestival({ festivals, lang }: { festivals: Festival[]; lang: Lan
                   </span>
                 </span>
                 <span className="khs-fest-card__head">
-                  <b className="khs-fest-card__name">{f.name}</b>
+                  <b className="khs-fest-card__name">{f.translatedName ?? f.name}{f.translatedName && <span className="fest-official" lang="ko">{f.name}</span>}</b>
                   {active === 'upcoming' && (
                     <span className="khs-fest-card__dday">{`D-${dayDiff(today, f.eventStartDate)}`}</span>
                   )}

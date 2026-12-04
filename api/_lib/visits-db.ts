@@ -14,17 +14,29 @@
  * 스키마: supabase/migrations/20261011_region_visits.sql
  */
 import { pgrest, type Db } from './places-db.js'
-import { GB_LDONG_AREA_CD, LDONG_TO_SIGUNGU } from '../../frontend/src/constants/sigungu.js'
+import { GB_LDONG_AREA_CD } from '../../frontend/src/constants/sigungu.js'
+import {
+  aggregateVisits,
+  comparisonYms,
+  withComparisons,
+  type RegionVisit,
+} from '../../frontend/src/lib/visitorIndex.js'
 
 export interface RegionVisitRow {
   sigungu_code: number
   visitors: number
   base_ym: string
   synced_at: string
+  /* 20261204_region_visits_detail.sql — 없는 값은 null */
+  foreign_visitors?: number | null
+  weekend_avg?: number | null
+  weekday_avg?: number | null
+  prev_visitors?: number | null
+  last_year_visitors?: number | null
 }
 
 export interface VisitsSnapshot {
-  items: { sigunguCode: number; visitors: number }[]
+  items: RegionVisit[]
   /** 데이터가 실제로 잡힌 기준 연월 YYYYMM */
   baseYm?: string
   /** 마지막 적재 시각 ISO */
@@ -39,7 +51,18 @@ export async function loadRegionVisits(db: Db): Promise<VisitsSnapshot> {
   const rows = (await res.json()) as RegionVisitRow[]
   if (rows.length === 0) return { items: [] }
   return {
-    items: rows.map((r) => ({ sigunguCode: r.sigungu_code, visitors: Number(r.visitors) })),
+    items: rows.map((r) => {
+      const num = (x: number | null | undefined) => (x === null || x === undefined ? undefined : Number(x))
+      return {
+        sigunguCode: r.sigungu_code,
+        visitors: Number(r.visitors),
+        foreign: num(r.foreign_visitors),
+        weekendAvg: num(r.weekend_avg),
+        weekdayAvg: num(r.weekday_avg),
+        prevVisitors: num(r.prev_visitors),
+        lastYearVisitors: num(r.last_year_visitors),
+      }
+    }),
     baseYm: rows[0].base_ym,
     // 행마다 같은 시각이지만, 부분 실패를 감추지 않도록 가장 오래된 것을 쓴다.
     syncedAt: rows.reduce((a, r) => (r.synced_at < a ? r.synced_at : a), rows[0].synced_at),
@@ -49,21 +72,39 @@ export async function loadRegionVisits(db: Db): Promise<VisitsSnapshot> {
 /** 통째로 교체 — 시군 목록이 바뀌어도 옛 행이 남지 않게 upsert 후 이번 적재분 밖을 지운다. */
 export async function replaceRegionVisits(
   db: Db,
-  items: { sigunguCode: number; visitors: number }[],
+  items: RegionVisit[],
   baseYm: string,
   at: string,
 ): Promise<void> {
   if (items.length === 0) return
-  const rows: RegionVisitRow[] = items.map((v) => ({
+  const base = (v: RegionVisit): RegionVisitRow => ({
     sigungu_code: v.sigunguCode,
     visitors: Math.round(v.visitors),
     base_ym: baseYm,
     synced_at: at,
-  }))
-  await pgrest(db, 'POST', 'region_visits', {
-    body: rows,
-    prefer: 'resolution=merge-duplicates,return=minimal',
   })
+  const upsert = async (rows: RegionVisitRow[]) => {
+    const res = await pgrest(db, 'POST', 'region_visits', {
+      body: rows,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    })
+    if (!res.ok) throw new Error(`region_visits upsert ${res.status}`)
+  }
+  try {
+    await upsert(
+      items.map((v) => ({
+        ...base(v),
+        foreign_visitors: v.foreign ?? null,
+        weekend_avg: v.weekendAvg ?? null,
+        weekday_avg: v.weekdayAvg ?? null,
+        prev_visitors: v.prevVisitors ?? null,
+        last_year_visitors: v.lastYearVisitors ?? null,
+      })),
+    )
+  } catch {
+    // 상세 컬럼 마이그레이션(20261204)이 아직 안 돌았을 때 — 방문자 수만이라도 적재한다.
+    await upsert(items.map(base))
+  }
   await pgrest(db, 'DELETE', `region_visits?synced_at=lt.${encodeURIComponent(at)}`)
 }
 
@@ -156,27 +197,30 @@ async function callDataLab(
  */
 export async function fetchVisitsFromDataLab(
   apiKey: string,
-): Promise<{ items: { sigunguCode: number; visitors: number }[]; baseYm?: string; status: FetchStatus }> {
+): Promise<{ items: RegionVisit[]; baseYm?: string; status: FetchStatus }> {
   let lastStatus: FetchStatus = 'empty'
+  /*
+   * 비교용 두 달은 기준월 탐색과 동시에 받는다 — 순서대로 받으면 엣지 응답 제한(25초)에 걸린다.
+   * 작년 같은 달은 기준월과 무관하고, 지난달은 첫 후보가 기준월이 된다고 보고 미리 받는다.
+   */
+  const first = recentBaseYms()[0]
+  const guess = comparisonYms(first)
+  const lastYearP = callDataLab(apiKey, guess.lastYear)
+  const prevP = callDataLab(apiKey, guess.prev)
   for (const baseYm of recentBaseYms()) {
     const { items, status } = await callDataLab(apiKey, baseYm)
     lastStatus = status
     if (status === 'not-subscribed') return { items: [], status }
     if (status !== 'ok' || items.length === 0) continue
 
-    const sums = new Map<number, number>()
-    for (const it of items) {
-      const sgCode = LDONG_TO_SIGUNGU[it.signguCode ?? '']
-      if (!sgCode) continue // 경북(47xxx) 외 또는 포항 통합코드(47110) 제외
-      if (it.touDivCd !== '2' && it.touDivCd !== '3') continue // 외지인 + 외국인만
-      const n = Number(it.touNum ?? 0)
-      if (Number.isFinite(n) && n > 0) sums.set(sgCode, (sums.get(sgCode) ?? 0) + n)
-    }
-    if (sums.size === 0) continue
-    const out = [...sums.entries()]
-      .map(([sigunguCode, visitors]) => ({ sigunguCode, visitors: Math.round(visitors) }))
-      .sort((a, b) => b.visitors - a.visitors)
-    return { items: out, baseYm, status: 'ok' }
+    const out = aggregateVisits(items)
+    if (out.length === 0) continue
+    const [prev, lastYear] = await Promise.all([
+      baseYm === first ? prevP : callDataLab(apiKey, comparisonYms(baseYm).prev),
+      lastYearP,
+    ])
+    const agg = (r: { items: Record<string, string>[] }) => (r.items.length > 0 ? aggregateVisits(r.items) : undefined)
+    return { items: withComparisons(out, agg(prev), agg(lastYear)), baseYm, status: 'ok' }
   }
   return { items: [], status: lastStatus }
 }

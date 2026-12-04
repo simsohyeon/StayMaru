@@ -1,8 +1,15 @@
 import axios from 'axios'
 import { cachedFetch } from '@/lib/cache'
-import { findSigungu, GB_LDONG_AREA_CD, LDONG_TO_SIGUNGU } from '@/constants/sigungu'
+import { findSigungu, GB_LDONG_AREA_CD } from '@/constants/sigungu'
 import type { Lang } from '@/types/domain'
-import { hasVisitorBoost, setVisitorBoost, type RegionVisit } from '@/lib/visitorIndex'
+import {
+  aggregateVisits,
+  comparisonYms,
+  hasVisitorBoost,
+  setVisitorBoost,
+  withComparisons,
+  type RegionVisit,
+} from '@/lib/visitorIndex'
 
 // 호환 — 다른 모듈이 여기서 import 하던 타입 (정의는 lib/visitorIndex.ts).
 export type { RegionVisit }
@@ -274,7 +281,7 @@ export async function fetchRelatedByArea(
 
 
 interface VisitsEndpoint {
-  items?: { sigunguCode: number; visitors: number }[]
+  items?: RegionVisit[]
   baseYm?: string
   syncedAt?: string
 }
@@ -311,17 +318,7 @@ async function fetchVisitsFromDataLab(): Promise<BigDataResult<RegionVisit>> {
     if (status === 'not-subscribed') return { items: [], status }
     if (status !== 'ok' || items.length === 0) continue
 
-    const sums = new Map<number, number>()
-    for (const it of items) {
-      const sgCode = LDONG_TO_SIGUNGU[it.signguCode ?? '']
-      if (!sgCode) continue // 경북(47xxx) 외 또는 포항 통합코드(47110) 제외
-      if (it.touDivCd !== '2' && it.touDivCd !== '3') continue // 외지인+외국인만
-      const n = Number(it.touNum ?? 0)
-      if (!Number.isNaN(n) && n > 0) sums.set(sgCode, (sums.get(sgCode) ?? 0) + n)
-    }
-    const result: RegionVisit[] = [...sums.entries()]
-      .map(([sigunguCode, visitors]) => ({ sigunguCode, visitors: Math.round(visitors) }))
-      .sort((a, b) => b.visitors - a.visitors)
+    const result = aggregateVisits(items)
     if (result.length > 0) return { items: result, status: 'ok', baseYm }
   }
   return { items: [], status: lastStatus }
@@ -329,13 +326,42 @@ async function fetchVisitsFromDataLab(): Promise<BigDataResult<RegionVisit>> {
 
 /** 경북 시군별 "외부 방문객(외지인+외국인)" 랭킹 — 적재본 우선, 없으면 데이터랩 직접. */
 export async function fetchGyeongbukVisitors(): Promise<BigDataResult<RegionVisit>> {
-  const cacheKey = `bigdata:datalab:gb-visitors:v3`
+  const cacheKey = `bigdata:datalab:gb-visitors:v4`
   return cachedFetch(
     cacheKey,
     async () => (await fetchVisitsFromServer()) ?? fetchVisitsFromDataLab(),
     undefined,
     (r) => r.status === 'ok',
   )
+}
+
+/** 대표 주간(08~14) 한 달치 집계 — 비교용. 못 받으면 undefined. */
+async function fetchWeekOf(ym: string): Promise<RegionVisit[] | undefined> {
+  const { items, status } = await callBigData('DataLabService', 'locgoRegnVisitrDDList', {
+    startYmd: `${ym}08`,
+    endYmd: `${ym}14`,
+    numOfRows: 10000,
+  })
+  const out = status === 'ok' ? aggregateVisits(items) : []
+  return out.length > 0 ? out : undefined
+}
+
+/**
+ * 지난달·작년 같은 달 수치를 붙인다 — 적재본에 이미 들어 있으면 부를 필요가 없다(직접 호출 경로 전용).
+ * 두 달을 더 받아야 해서(각 약 1MB) 첫 화면을 막지 않도록 호출부가 따로, 나중에 부른다.
+ */
+export async function fetchVisitComparisons(visits: RegionVisit[], baseYm: string): Promise<RegionVisit[]> {
+  const { prev, lastYear } = comparisonYms(baseYm)
+  const r = await cachedFetch(
+    `bigdata:datalab:gb-compare:${prev}:${lastYear}`,
+    async () => {
+      const [p, l] = await Promise.all([fetchWeekOf(prev), fetchWeekOf(lastYear)])
+      return { prev: p, lastYear: l }
+    },
+    undefined,
+    (x) => !!(x.prev && x.lastYear),
+  )
+  return withComparisons(visits, r.prev, r.lastYear)
 }
 
 /* ─────────────────────────── 한적함 보너스 로더 ─────────────────────────── */
