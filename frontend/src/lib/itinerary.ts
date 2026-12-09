@@ -1,5 +1,5 @@
-import type { Course, CourseItem, DateRange, Place, TripDuration } from '../types/domain.js'
-import { haversineKm } from './geo.js'
+import type { CategoryId, Course, CourseItem, DateRange, Place, TripDuration } from '../types/domain.js'
+import { estimateMinutes, haversineKm } from './geo.js'
 
 /**
  * 코스 → 날짜별 일정표 분할.
@@ -22,6 +22,30 @@ export interface DayPlan {
 }
 
 export const LODGING = new Set(['hanok', 'templestay'])
+
+/** 카테고리별 권장 체류 시간(분) — 유형별 기준값(추정)이며 장소별 실제 소요와 다를 수 있다. */
+export const CATEGORY_STAY_MINUTES: Record<CategoryId, number> = {
+  hanok: 90, // 한옥 — 차담·툇마루 머무름 기준 (1박 시 별도)
+  templestay: 240, // 템플스테이 — 반나절 프로그램
+  seowon: 60, // 서원 — 강당·서적 관람
+  temple: 75, // 사찰 — 대웅전 + 부속전각 + 차담
+  experience: 120, // 전통체험 — 도자기·차·탈춤 등
+  market: 60, // 전통시장 — 식사 포함
+  restaurant: 60, // 맛집 — 식사 한 끼
+  trail: 90, // 둘레길·옛길 — 약 3~4km 보행
+  attraction: 60, // 일반 관광지
+  festival: 90, // 축제 — 관람·체험
+}
+
+/** 하루 일정 한도(분) — 이동 + 체류. 출발·종료 시각을 받지 않으므로 기본값 9시간(예: 09~18시)을 쓴다. */
+export const DAY_BUDGET_MIN = 9 * 60
+
+/** 그날 이동 + 체류 시간(분) — 엔진의 일정량 검사와 결과 화면 머리줄이 같은 계산을 쓴다. */
+export function dayMinutes(items: { place: Place; distanceFromPrevKm: number }[]): { travel: number; stay: number; total: number } {
+  const travel = items.reduce((a, it) => a + estimateMinutes(it.distanceFromPrevKm), 0)
+  const stay = items.reduce((a, it) => a + (CATEGORY_STAY_MINUTES[it.place.category] ?? 60), 0)
+  return { travel, stay, total: travel + stay }
+}
 
 /** 여행 일수. custom 은 dateRange 로 계산, 없으면 2일 폴백. */
 export function daysOf(duration: TripDuration, dateRange?: DateRange): number {

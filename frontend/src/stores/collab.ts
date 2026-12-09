@@ -3,14 +3,16 @@ import { persist } from 'zustand/middleware'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { CollabContributor, Course } from '@/types/domain'
 import { getSupabase, peekSupabase, isCollabConfigured, type SharedCourseRow } from '@/lib/supabase'
-import { mergeCourses } from '@/lib/courseEngine'
+import { rebaseCourse } from '@/lib/courseEngine'
 import { MAX_SAVED, useCourses } from '@/stores/courses'
 import { askConfirm } from '@/stores/confirm'
 
 /**
  * 코스 실시간 협업 스토어 — 로그인 없이 "코스 키(방 코드)" 하나로 친구와 같은 코스를 CRUD.
  * 정체성(me)만 localStorage 에 영구 저장하고 방 연결은 휘발성이다.
- * 원격 변경은 버전 기반 LWW 로 적용하되, 모르는 장소가 섞여 오면 mergeCourses 로 합쳐 손실을 줄인다.
+ * 버전은 서버 행의 값 하나만 믿는다 — 쓰기는 "내가 아는 버전일 때만" 조건부로 하고(낙관적 잠금),
+ * 누가 먼저 썼으면 최신본을 받아 내 변경분만 다시 얹는다(rebaseCourse). 받은 변경은 그대로 따른다.
+ * (예전엔 각자 버전을 따로 세어 상대 변경을 '지난 것'으로 버렸고, 합집합 병합이라 삭제가 되살아났다.)
  * env 미설정이면 createRoom/joinRoom 이 'unconfigured' 를 반환해 URL 링크 공유로 폴백한다.
  */
 
@@ -69,12 +71,18 @@ interface CollabState {
 // 모듈 스코프 — 채널/타이머는 스토어 상태 밖에서 관리(직렬화 대상 아님).
 let channel: RealtimeChannel | null = null
 let pushTimer: ReturnType<typeof setTimeout> | null = null
+/** 마지막으로 서버와 같았던 코스 — 내 변경분을 가려내는 기준. */
+let synced: Course | null = null
+/** 아직 서버에 못 올린 내 코스. 원격 변경이 먼저 오면 이걸 그 위에 다시 얹는다. */
+let pending: Course | null = null
 
 function teardownChannel() {
   if (pushTimer) {
     clearTimeout(pushTimer)
     pushTimer = null
   }
+  synced = null
+  pending = null
   if (channel) {
     // 채널이 있다는 건 이미 클라이언트가 생성됐다는 뜻 — 동기 peek 로 충분.
     const sb = peekSupabase()
@@ -92,8 +100,19 @@ export const useCollab = create<CollabState>()(
       peers: [],
       version: 0,
 
-      setNickname: (name) =>
-        set((s) => ({ me: { ...s.me, name: name.trim().slice(0, 16) } })),
+      setNickname: (name) => {
+        const next = name.trim().slice(0, 16)
+        set((s) => ({ me: { ...s.me, name: next } }))
+        // 방에 들어온 뒤 닉네임을 정하면 상대 화면에는 계속 '익명'으로 남았다 — 접속 표시와 기여자 목록에도 반영.
+        void channel?.track({ name: next || '익명' })
+        const cur = useCourses.getState().current
+        const { code, me } = get()
+        if (code && cur?.collabCode === code && cur.contributors?.some((c) => c.id === me.id && c.name !== next)) {
+          const renamed = { ...cur, contributors: cur.contributors.map((c) => (c.id === me.id ? { ...c, name: next } : c)) }
+          useCourses.getState().setCurrent(renamed)
+          get().publish(renamed)
+        }
+      },
 
       createRoom: async (course) => {
         if (!isCollabConfigured()) return { result: 'unconfigured' }
@@ -117,6 +136,7 @@ export const useCollab = create<CollabState>()(
           return { result: 'error' }
         }
         set({ code, version: 1, status: 'connecting' })
+        synced = seeded
         useCourses.getState().setCurrent(seeded)
         const saved = useCourses.getState().save(seeded)
         void subscribe(code, set, get)
@@ -146,6 +166,7 @@ export const useCollab = create<CollabState>()(
           : [...(remote.contributors ?? []), me]
         const joined: Course = { ...remote, collabCode: code, contributors }
         set({ code, version: data.version, status: 'connecting' })
+        synced = { ...remote, collabCode: code }
         useCourses.getState().setCurrent(joined)
         useCourses.getState().save(joined)
         void subscribe(code, set, get)
@@ -157,23 +178,11 @@ export const useCollab = create<CollabState>()(
       publish: (course) => {
         const { code } = get()
         if (!code || !isCollabConfigured()) return
+        pending = course
         if (pushTimer) clearTimeout(pushTimer)
         pushTimer = setTimeout(() => {
-          void (async () => {
-            const sb = await getSupabase()
-            if (!sb) return
-            const nextVersion = get().version + 1
-            const payload: Course = { ...course, collabCode: code, updatedAt: new Date().toISOString() }
-            const { error } = await sb
-              .from('shared_courses')
-              .update({ course: payload, version: nextVersion, updated_at: payload.updatedAt })
-              .eq('code', code)
-            if (error) {
-              console.error('[collab.publish]', error)
-              return
-            }
-            set({ version: nextVersion })
-          })()
+          pushTimer = null
+          void push(code, set, get)
         }, 350)
       },
 
@@ -189,6 +198,53 @@ export const useCollab = create<CollabState>()(
     },
   ),
 )
+
+/**
+ * 서버의 새 버전을 받아들인다. 올리지 못한 내 변경(pending)이 있으면 그 위에 다시 얹어 화면에 두고,
+ * 없으면 서버 코스를 그대로 따른다 — 그래야 상대의 삭제·제목·순서가 전해진다.
+ */
+function adopt(code: string, row: SharedCourseRow, set: (partial: Partial<CollabState>) => void) {
+  const remote: Course = { ...(row.course as Course), collabCode: code }
+  const next = pending && synced ? { ...rebaseCourse(synced, pending, remote), collabCode: code } : remote
+  if (pending) pending = next
+  synced = remote
+  set({ version: row.version })
+  useCourses.getState().setCurrent(next)
+  useCourses.getState().save(next)
+}
+
+/** 내 변경을 서버에 올린다 — 내가 아는 버전일 때만 쓰고, 누가 먼저 썼으면 최신본 위에 다시 얹어 재시도. */
+async function push(code: string, set: (partial: Partial<CollabState>) => void, get: () => CollabState) {
+  const sb = await getSupabase()
+  if (!sb) return
+  for (let attempt = 0; attempt < 4 && pending && get().code === code; attempt++) {
+    const mine = pending
+    const version = get().version
+    const payload: Course = { ...mine, collabCode: code, updatedAt: new Date().toISOString() }
+    const { data, error } = await sb
+      .from('shared_courses')
+      .update({ course: payload, version: version + 1, updated_at: payload.updatedAt })
+      .eq('code', code)
+      .eq('version', version)
+      .select('version')
+    if (error) return console.error('[collab.publish]', error)
+    if (data && data.length > 0) {
+      // 올리는 사이 화면에서 또 고쳤으면(pending 이 바뀜) 그건 예약된 다음 전송이 맡는다.
+      if (get().version === version) set({ version: version + 1 })
+      synced = payload
+      if (!pushTimer) pending = null
+      return
+    }
+    // 버전이 어긋났다 = 누가 먼저 썼다. 최신본을 받아 내 변경분만 얹고 다시 쓴다.
+    const { data: row } = await sb
+      .from('shared_courses')
+      .select('code, course, version, updated_at')
+      .eq('code', code)
+      .maybeSingle<SharedCourseRow>()
+    if (!row) return
+    if (row.version > get().version) adopt(code, row, set)
+  }
+}
 
 /** Realtime 구독 — 행 변경(postgres_changes) + 접속자(presence)를 구독한다. */
 async function subscribe(
@@ -208,17 +264,9 @@ async function subscribe(
     (payload) => {
       const row = payload.new as SharedCourseRow | undefined
       if (!row || typeof row.version !== 'number') return
-      // 내 쓰기 에코는 무시 — 더 높은 버전만 적용.
+      // 내 쓰기의 에코(같은 버전)와 늦게 도착한 옛 버전은 무시.
       if (row.version <= get().version) return
-      const remote = row.course as Course
-      const local = useCourses.getState().current
-      // 같은 방 코스면 union 머지로 동시 편집 손실 완화, 아니면 원격 전체 채택.
-      const next =
-        local && local.collabCode === code ? mergeCourses(remote, local) : remote
-      const merged: Course = { ...next, collabCode: code }
-      set({ version: row.version })
-      useCourses.getState().setCurrent(merged)
-      useCourses.getState().save(merged)
+      adopt(code, row, set)
     },
   )
 

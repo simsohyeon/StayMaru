@@ -30,6 +30,13 @@ export default {
       autoSigunguToast: '拠点が未指定のため、{{names}} を中心にコースを作成します。',
 
       maxNightsToast: '一度に作れるのは6泊7日までです。最初の7日間でコースを作りました。',
+
+
+      droppedBaseToast: '{{names}}は他の地域から遠いため、今回の日程から外しました。日数を増やすと一緒に回れます。',
+
+
+
+      petTempleToast: 'ペット同伴のため、寺院を除いて構成しました。寺院を入れるには同伴者からペットを外してください。',
       heroTitleNew1: 'ゆっくり、',
       heroTitleNew2: '慶北。',
       heroSubtitleNew: 'チャットボットの質問にいくつか答えるだけでコースを作ります。または下のおすすめコースから始めましょう。',
@@ -119,6 +126,46 @@ export default {
       dayTime: '移動 約{{travel}} · 滞在 約{{stay}}',
       estimateNote: '移動時間は直線距離に道路補正を加えた車での目安、滞在時間は施設タイプ別の平均です。営業時間・休業日は反映されていないため、訪問前に各スポットでご確認ください。',
       sparseNote: 'この地域で見つかったスポットが少なく、予定の空く日があります。近隣の市・郡を追加するか、期間を短くしてみてください。',
+      why: {
+        title: 'このコースの選び方',
+        must: '必ず守った条件',
+        prefer: '反映した好み',
+        dates: '{{start}} ~ {{end}} · {{days}}日',
+        datesNone: '日付未定 · {{days}}日',
+        defaults: '既定値: 車で移動 · 1日最大{{hours}}時間(移動+滞在)。出発・終了時刻と移動手段は入力していません。',
+        noteBaseDropped: '{{names}}は他の地域から遠く、今回のルートに入りませんでした。期間を延ばすか別のコースを作ってください。',
+        notePoolWidened: '近くのスポットだけでは足りず、中心から約{{km}}km離れた場所まで含めました。',
+        noteFewPlaces: '条件に合うスポットは{{n}}か所のみです(通常{{target}}か所)。近隣の市・郡を追加するか好みを変えると増えます。',
+        noteFewPlacesDays: '条件に合うスポットは{{n}}か所のみです(通常{{target}}か所)。{{days}}日の日程が適当で、近隣の市・郡を追加すれば今の期間も埋められます。',
+        noteNoFestival: 'この地域で旅行期間中に開かれる祭りが見つからず、祭りなしで作りました。',
+        noteDayTrimmed: '1日が{{hours}}時間を超えないよう{{n}}か所を外しました。',
+        noteClosedSkipped: '旅行日に休みが確認された{{n}}か所は候補から外しました。',
+        reason: {
+          pinned: 'テーマ指定', favorite: 'お気に入り', festival: '期間中の祭り', lodging: 'この日の宿泊',
+          unesco: '世界遺産', popular: '人気スポット', companion: '同行者向け', profile: '選んだ好み', nearby: 'ルートの近く',
+        },
+      },
+      check: {
+        title: '出発前の確認',
+        hoursUnknown: '営業時間・休みを確認できていない場所が{{n}}か所あります。',
+        hoursAllKnown: 'すべての訪問先の営業情報を読み込みました。観光情報に基づくため臨時休業は反映されません。',
+        loadHours: '営業時間・休みを読み込む',
+        loadingHours: '読み込み中…',
+        loadFailed: '営業情報を読み込めませんでした。しばらくしてからお試しください。',
+        movedToast: '休みと重なった{{n}}か所を営業日に移しました。',
+        closedOnDay: '訪問日は休み',
+        closedWarn: '{{name}} — {{day}}日目は休みです。日を変えるかコースから外してください。',
+        hours: '営業 {{v}}',
+        rest: '休み {{v}}',
+        needCheck: '営業時間は要確認',
+        booking: '予約 {{v}}',
+        bookingLink: '予約ページ',
+        bookingNeedCheck: '予約の要否は要確認',
+        lodging: '宿泊予約: {{names}} — 空き状況は確認できていません。出発前に直接ご予約ください。',
+        festival: '{{name}}: {{start}} ~ {{end}} 開催。日程は変わることがあります。主催者の告知をご確認ください。',
+        travel: '移動時間は直線距離に道路補正を加えた推定です(車・平均時速65km)。実際の所要時間は地図アプリでご確認ください。',
+        overBudget: '1日{{hours}}時間超過',
+      },
       dayFilter: '日別に地図を見る',
       visited: '訪問先',
       visitedUnit: '箇所',
@@ -249,6 +296,10 @@ export default {
       remove: '削除',
       savedToast: 'お気に入りに追加しました。マイ旅行 > お気に入りで確認できます。',
       unsavedToast: 'お気に入りから外しました。',
+
+      courseOnlyFood: '飲食店はコース近くの食事候補としてのみ使われます。訪れる場所を保存してから作り直してください。',
+
+      courseLeftOut: '保存した場所のうち{{n}}か所は日程に入りきりませんでした。コース編集で追加できます。',
     },
     place: {
       address: '住所',

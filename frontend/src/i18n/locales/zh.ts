@@ -30,6 +30,13 @@ export default {
       autoSigunguToast: '未指定据点,将以 {{names}} 为中心生成路线。',
 
       maxNightsToast: '一次最多可规划6晚7天,已按前7天生成路线。',
+
+
+      droppedBaseToast: '{{names}}距离其他地区较远,本次行程未包含。延长天数即可一并游览。',
+
+
+
+      petTempleToast: '因携带宠物，路线中未包含寺庙。如需加入寺庙，请在同行者中取消宠物。',
       heroTitleNew1: '慢慢地，',
       heroTitleNew2: '庆北。',
       heroSubtitleNew: '回答聊天机器人的几个问题，我们就为您生成路线。或从下方推荐路线开始。',
@@ -119,6 +126,46 @@ export default {
       dayTime: '车程约{{travel}} · 停留约{{stay}}',
       estimateNote: '车程是按直线距离加道路修正估算的自驾时间,停留时间为各类场所的平均值。行程未考虑营业时间和休息日,出发前请在各地点页面确认。',
       sparseNote: '该地区可选地点较少,部分日期行程较空。可以加选邻近市郡,或缩短行程。',
+      why: {
+        title: '这条路线是这样选的',
+        must: '必须遵守的条件',
+        prefer: '已考虑的偏好',
+        dates: '{{start}} ~ {{end}} · {{days}}天',
+        datesNone: '日期未定 · {{days}}天',
+        defaults: '默认值:自驾出行 · 每天最多{{hours}}小时(车程+停留)。未收集出发/结束时间和交通方式。',
+        noteBaseDropped: '{{names}}离其他地区太远,未能排入本次路线。请延长行程或另建路线。',
+        notePoolWidened: '附近地点不足,已包含距中心约{{km}}公里的地点。',
+        noteFewPlaces: '符合条件的地点只有{{n}}处(通常{{target}}处)。添加邻近市郡或更换偏好可增加。',
+        noteFewPlacesDays: '符合条件的地点只有{{n}}处(通常{{target}}处)。{{days}}天的行程较合适,添加邻近市郡也能排满当前日期。',
+        noteNoFestival: '该地区在旅行期间没有举办的庆典,因此未包含庆典。',
+        noteDayTrimmed: '为使每天不超过{{hours}}小时,移除了{{n}}处。',
+        noteClosedSkipped: '已排除旅行日期确认休息的{{n}}处。',
+        reason: {
+          pinned: '主题指定', favorite: '已收藏', festival: '期间举办的庆典', lodging: '当晚住宿',
+          unesco: '世界遗产', popular: '热门地点', companion: '适合同行者', profile: '所选偏好', nearby: '靠近路线',
+        },
+      },
+      check: {
+        title: '出发前确认',
+        hoursUnknown: '有{{n}}处的营业时间和休息日尚未确认。',
+        hoursAllKnown: '已加载所有地点的营业信息。信息来自旅游资料,不含临时休息。',
+        loadHours: '加载营业时间和休息日',
+        loadingHours: '加载中…',
+        loadFailed: '无法加载营业信息,请稍后再试。',
+        movedToast: '已将与休息日冲突的{{n}}处移到营业日。',
+        closedOnDay: '到访日休息',
+        closedWarn: '{{name}} — 第{{day}}天休息。请更改日期或从路线中移除。',
+        hours: '营业 {{v}}',
+        rest: '休息 {{v}}',
+        needCheck: '营业时间待确认',
+        booking: '预约 {{v}}',
+        bookingLink: '预约页面',
+        bookingNeedCheck: '是否需预约待确认',
+        lodging: '住宿预约:{{names}} — 尚未确认是否有空房,请出发前自行预约。',
+        festival: '{{name}}:{{start}} ~ {{end}} 举办。日期可能变动,请查看主办方公告。',
+        travel: '车程是按直线距离加道路修正的估算(自驾平均时速65公里)。实际时间请用导航确认。',
+        overBudget: '超过每天{{hours}}小时',
+      },
       dayFilter: '按天查看地图',
       visited: '访问点',
       visitedUnit: '处',
@@ -249,6 +296,10 @@ export default {
       remove: '删除',
       savedToast: '已加入收藏。可在“我的旅行 > 收藏”中查看。',
       unsavedToast: '已取消收藏。',
+
+      courseOnlyFood: '餐厅仅用作路线附近的用餐推荐。请先收藏要游览的地点后再生成。',
+
+      courseLeftOut: '收藏的地点中有{{n}}处未能排入行程，可在路线编辑中手动添加。',
     },
     place: {
       address: '地址',

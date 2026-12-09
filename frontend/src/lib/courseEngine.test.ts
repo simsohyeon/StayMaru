@@ -25,7 +25,7 @@ import {
   generateCourse,
   recomputeCourse,
   reoptimizeCourse,
-  mergeCourses,
+  rebaseCourse,
   toggleVote,
   blendCompanions,
   type GenerateOptions,
@@ -37,7 +37,7 @@ import {
   totalCarMinutes,
   totalTransitMinutes,
 } from '@/lib/travelTime'
-import type { CategoryId, Course, CourseItem, Festival, LatLng, Place } from '@/types/domain'
+import type { CategoryId, Course, CourseItem, CourseProfile, Festival, LatLng, Place } from '@/types/domain'
 
 // ─── 테스트 헬퍼 ────────────────────────────────────────────────────────────
 
@@ -163,9 +163,13 @@ describe('generateCourse — 기본', () => {
       makePlace({ category: 'market' }),
       makePlace({ category: 'temple' }),
     ]
-    const c = generateCourse(baseOpts({ candidates, duration: 'day' }))
+    const c = generateCourse(baseOpts({ candidates, duration: 'day', profiles: ['known_gb'] }))
     expect(countCat(c, 'hanok')).toBe(0)
     expect(countCat(c, 'templestay')).toBe(0)
+    // 한옥 감성만은 예외 — 묵지 않고 둘러보는 고택 한 곳. 템플스테이는 여전히 없다.
+    const h = generateCourse(baseOpts({ candidates, duration: 'day', profiles: ['hanok_emotion'] }))
+    expect(countCat(h, 'hanok')).toBe(1)
+    expect(countCat(h, 'templestay')).toBe(0)
   })
 
   it('1박2일 한옥감성 코스에는 한옥이 포함된다', () => {
@@ -208,6 +212,53 @@ describe('generateCourse — 고정 장소(운영자 지정)', () => {
     const c = generateCourse(baseOpts({ candidates, pinned: [broken] }))
     expect(c.items.some((it) => it.place.id === broken.id)).toBe(false)
     expect(c.items.length).toBeGreaterThan(0)
+  })
+
+  it('좌표 (0,0) 후보가 섞여도 거점 중심이 밀리지 않는다 (경주 당일 코스가 외곽 3곳만 나오던 문제)', () => {
+    const near = Array.from({ length: 8 }, (_, i) => makePlace({ sigunguCode: 11, position: offsetKm(i) }))
+    const nullIsland = [0, 1].map(() => makePlace({ sigunguCode: 11, position: { lat: 0, lng: 0 } }))
+    // baseCenter 를 주지 않아 후보 평균으로 추정하게 한다.
+    const c = generateCourse(baseOpts({ candidates: [...near, ...nullIsland], baseSigungus: [11], baseCenter: undefined }))
+    expect(haversineKm(c.baseCenter!, ANDONG)).toBeLessThan(10)
+    expect(c.items.some((it) => it.place.position.lat === 0)).toBe(false)
+    expect(c.items[0].distanceFromPrevKm).toBeLessThan(10)
+  })
+
+  it('후보에 섞여 온 날짜 없는 축제는 방문지로 뽑지 않는다 (12월 코스에 10월 축제가 들어가던 문제)', () => {
+    const places = Array.from({ length: 8 }, (_, i) => makePlace({ position: offsetKm(i) }))
+    const undated = makePlace({ id: 'undated-fest', category: 'festival', position: offsetKm(1) })
+    const c = generateCourse(baseOpts({ candidates: [...places, undated], profiles: ['festival_link'] }))
+    expect(c.items.some((it) => it.place.id === 'undated-fest')).toBe(false)
+  })
+
+  it('찜 코스(날짜 없음)에서는 찜한 축제 유형 장소를 남기고, 날짜가 있는 일반 코스에서는 뺀다', () => {
+    const places = Array.from({ length: 2 }, (_, i) => makePlace({ position: offsetKm(i) }))
+    const fest = makePlace({ id: 'fav-fest', category: 'festival', position: offsetKm(1) })
+    const all = [...places, fest]
+    const fav = generateCourse(baseOpts({ candidates: all, favorites: all }))
+    expect(fav.items.some((it) => it.place.id === 'fav-fest')).toBe(true)
+    const dated = generateCourse(baseOpts({ candidates: all, favorites: all, dateRange: { start: '2026-12-12', end: '2026-12-12' } }))
+    expect(dated.items.some((it) => it.place.id === 'fav-fest')).toBe(false)
+  })
+
+  it('고정 장소가 있어도 목표 개수를 넘지 않고, 먼 고정 장소도 빠지지 않는다 (당일 4곳 목표에 7곳이 나오던 문제)', () => {
+    const fill = (['seowon', 'temple', 'experience', 'market', 'attraction'] as const).flatMap((category) =>
+      [1, 2, 3].map((km) => makePlace({ category, position: offsetKm(km) })),
+    )
+    const pinned = [1, 2].map((km) => makePlace({ category: 'attraction', position: offsetKm(km) }))
+    const farPin = makePlace({ id: 'far-pin', category: 'attraction', position: offsetKm(33) })
+    const c = generateCourse(baseOpts({ candidates: [...fill, ...pinned, farPin], pinned: [...pinned, farPin], profiles: ['hidden_gb'] }))
+    expect(c.items.length).toBe(4)
+    expect(c.items.some((it) => it.place.id === 'far-pin')).toBe(true)
+  })
+
+  it('대표 코스 당일 — 연관 관광지 1위인 관광지가 들어간다 (경주에 첨성대·동궁과 월지가 안 나오던 문제)', () => {
+    const fill = (['seowon', 'temple', 'experience', 'market'] as const).flatMap((category) =>
+      [1, 2].map((km) => makePlace({ category, position: offsetKm(km) })),
+    )
+    const famous = makePlace({ id: 'famous', name: '첨성대', category: 'attraction', position: offsetKm(3) })
+    const c = generateCourse(baseOpts({ candidates: [...fill, famous], profiles: ['known_gb'], popularNames: ['첨성대'] }))
+    expect(c.items.some((it) => it.place.id === 'famous')).toBe(true)
   })
 })
 
@@ -475,26 +526,20 @@ describe('협업 — merge / vote / blend', () => {
     }
   }
 
-  it('mergeCourses — 장소 합집합 + votes 합침 + addedBy 는 base 우선', () => {
-    const shared = makePlace({ id: 'shared', position: offsetKm(5) })
-    const onlyB = makePlace({ id: 'onlyB', position: offsetKm(10) })
-    const base = collabCourse(
-      [{ place: shared, order: 1, distanceFromPrevKm: 0, addedBy: 'u1', votes: ['u1'] }],
-      { contributors: [{ id: 'u1', name: '가', color: '#f00' }] },
-    )
-    const incoming = collabCourse(
-      [
-        { place: shared, order: 1, distanceFromPrevKm: 0, addedBy: 'u2', votes: ['u2'] },
-        { place: onlyB, order: 2, distanceFromPrevKm: 0, addedBy: 'u2' },
-      ],
-      { contributors: [{ id: 'u2', name: '나', color: '#00f' }] },
-    )
-    const merged = mergeCourses(base, incoming)
-    expect(merged.items).toHaveLength(2)
-    const sharedItem = merged.items.find((it) => it.place.id === 'shared')!
-    expect(sharedItem.addedBy).toBe('u1')
-    expect(new Set(sharedItem.votes)).toEqual(new Set(['u1', 'u2']))
-    expect(merged.contributors?.map((c) => c.id).sort()).toEqual(['u1', 'u2'])
+  it('rebaseCourse — 상대 삭제·제목은 따르고, 내 추가·삭제·투표만 얹는다', () => {
+    const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id, i) => makePlace({ id, position: offsetKm(i) }))
+    const item = (place: Place, votes?: string[]): CourseItem => ({ place, order: 1, distanceFromPrevKm: 0, votes })
+    const base = collabCourse([item(a), item(b), item(c)], { title: '원래' })
+    // 상대: a 삭제, 제목 변경, d 추가, b 에 투표
+    const remote = collabCourse([item(b, ['u2']), item(c), item(d)], { title: '상대 제목' })
+    // 나: c 삭제, e 추가, b 에 투표
+    const mine = collabCourse([item(a), item(b, ['u1']), item(e)], { title: '원래' })
+    const r = rebaseCourse(base, mine, remote)
+    expect(r.items.map((it) => it.place.id)).toEqual(['b', 'd', 'e']) // a(상대 삭제)·c(내 삭제) 는 되살아나지 않는다
+    expect(new Set(r.items[0].votes)).toEqual(new Set(['u1', 'u2']))
+    expect(r.title).toBe('상대 제목')
+    // 내가 바꾼 게 없으면 상대 코스 그대로
+    expect(rebaseCourse(base, base, remote).items.map((it) => it.place.id)).toEqual(['b', 'c', 'd'])
   })
 
   it('toggleVote — 하트 켜기/끄기', () => {
@@ -550,5 +595,71 @@ describe('generateCourse — 인지도 가산', () => {
     const ids = boosted.items.map((it) => it.place.id)
     expect(ids).toContain(hahoe.id)
     expect(ids).toContain(woryeong.id)
+  })
+})
+
+describe('generateCourse — 여러 시·군', () => {
+  const GYEONGJU: LatLng = { lat: 35.84, lng: 129.21 } // 안동에서 약 90km
+  const two = [
+    ...Array.from({ length: 8 }, (_, i) => makePlace({ sigunguCode: 11, position: offsetKm(i) })),
+    ...Array.from({ length: 8 }, (_, i) => makePlace({ sigunguCode: 2, position: offsetKm(i, GYEONGJU) })),
+  ]
+  it('1박에 90km 떨어진 두 시·군을 고르면 둘 다 코스에 들어가고, 시·군 사이를 왕복하지 않는다', () => {
+    const c = generateCourse(baseOpts({ candidates: two, baseSigungus: [11, 2], baseCenter: undefined, duration: '1n2d' }))
+    const seq = c.items.map((it) => it.place.sigunguCode).filter((v, i, a) => i === 0 || a[i - 1] !== v)
+    expect(new Set(seq)).toEqual(new Set([11, 2]))
+    expect(seq.length).toBe(2)
+  })
+  it('당일에는 건너가는 구간이 상한의 2배(60km)를 넘어 한쪽만 돈다', () => {
+    const c = generateCourse(baseOpts({ candidates: two, baseSigungus: [11, 2], baseCenter: undefined, duration: 'day' }))
+    expect(new Set(c.items.map((it) => it.place.sigunguCode)).size).toBe(1)
+  })
+})
+
+describe('generateCourse — 축제 자리', () => {
+  it('당일 축제 연계 코스는 축제를 넣어도 4곳을 넘지 않는다', () => {
+    const cats: CategoryId[] = ['seowon', 'temple', 'experience', 'market', 'attraction', 'attraction']
+    const candidates = cats.map((category, i) => makePlace({ category, position: offsetKm(i) }))
+    const f = makeFestival({ position: offsetKm(2), eventStartDate: '20261212', eventEndDate: '20261212' })
+    const c = generateCourse(baseOpts({ candidates, festivals: [f], profiles: ['known_gb', 'festival_link'], dateRange: { start: '2026-12-12', end: '2026-12-12' } }))
+    expect(c.items.length).toBe(4)
+    expect(countCat(c, 'festival')).toBe(1)
+  })
+})
+
+describe('generateCourse — 여러 시·군 배분, 대표 코스 자리', () => {
+  it('가까운 두 시·군을 고르면 후보가 적은 쪽도 2곳은 들어간다 (5곳/1곳으로 몰리던 문제)', () => {
+    const near: LatLng = offsetKm(25)
+    const candidates = [
+      ...Array.from({ length: 30 }, (_, i) => makePlace({ sigunguCode: 11, position: offsetKm(i % 6) })),
+      ...Array.from({ length: 5 }, (_, i) => makePlace({ sigunguCode: 19, position: offsetKm(i, near) })),
+    ]
+    const c = generateCourse(baseOpts({ candidates, baseSigungus: [11, 19], baseCenter: undefined, duration: '1n2d' }))
+    expect(c.items.filter((it) => it.place.sigunguCode === 19).length).toBeGreaterThanOrEqual(2)
+    expect(c.items.filter((it) => it.place.sigunguCode === 11).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('대표 코스는 서원·시장 자리를 알려진 곳에만 준다 (경주향교가 첨성대 자리를 차지하던 문제)', () => {
+    const spots = ['첨성대', '동궁과월지', '황리단길', '대릉원', '월정교'].map((name, i) => makePlace({ name, category: 'attraction', position: offsetKm(i) }))
+    const hyanggyo = makePlace({ name: '어느향교', category: 'seowon', position: offsetKm(1) })
+    const sosu = makePlace({ name: '소수서원', category: 'seowon', position: offsetKm(2) })
+    const opts = { candidates: [...spots, hyanggyo, sosu], profiles: ['known_gb'] as CourseProfile[], popularNames: ['첨성대', '동궁과월지', '황리단길', '소수서원'] }
+    const names = generateCourse(baseOpts(opts)).items.map((it) => it.place.name)
+    expect(names).toContain('소수서원')
+    expect(names).not.toContain('어느향교')
+  })
+
+  it('지역명만 앞에 붙은 같은 장소(300m 안)는 한 번만 넣는다', () => {
+    const c = generateCourse(
+      baseOpts({
+        duration: 'day',
+        candidates: [
+          makePlace({ id: 'm1', name: '왜관시장', category: 'market', position: offsetKm(1) }),
+          makePlace({ id: 'm2', name: '칠곡 왜관시장 (1, 6일)', category: 'market', position: offsetKm(1.1) }),
+          makePlace({ id: 'a1', name: '가산산성', category: 'attraction', position: offsetKm(2) }),
+        ],
+      }),
+    )
+    expect(c.items.filter((it) => it.place.category === 'market')).toHaveLength(1)
   })
 })

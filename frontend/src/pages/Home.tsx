@@ -306,6 +306,21 @@ export default function Home({ builder = false }: { builder?: boolean }) {
           duration: 4500,
         })
       }
+      // 템플스테이 힐링 + 반려동물 — 엔진이 사찰 자리를 비운다(반려동물 동반 불가). 고른 취향이 말없이 사라지지 않게 알린다.
+      if (
+        effectiveProfiles.includes('temple_healing') &&
+        companions.includes('pet') &&
+        course.items.length > 0 &&
+        !course.items.some((it) => it.place.category === 'temple' || it.place.category === 'templestay')
+      ) {
+        toast(t('home.petTempleToast'), { type: 'info', duration: 6000 })
+      }
+      // 고른 지역이 코스에서 통째로 빠졌으면 알린다 — 멀리 떨어진 두 곳을 짧은 기간에 고르면 한쪽은 동선에 못 들어간다.
+      const dropped = sigunguCodes.filter((c) => !course.items.some((it) => it.place.sigunguCode === c))
+      if (!usedAuto && course.items.length > 0 && dropped.length > 0) {
+        const names = dropped.map((c) => findSigungu(c)?.[lang as 'ko' | 'en' | 'ja' | 'zh']).filter(Boolean).join(' · ')
+        toast(t('home.droppedBaseToast', { names }), { type: 'info', duration: 6000 })
+      }
       setStage(STAGES.length - 1)
       // 협업 방이 활성화된 상태(빈 코스로 함께 시작 등)면, 생성 결과를 그 방에 채워 실시간 공유한다.
       const collab = useCollab.getState()

@@ -30,6 +30,13 @@ export default {
       autoSigunguToast: 'No region picked — building around {{names}}.',
 
       maxNightsToast: 'Courses cover up to 7 days. This one uses the first 7 days.',
+
+
+      droppedBaseToast: '{{names}} is too far from the other area for this trip and was left out. A longer trip can cover both.',
+
+
+
+      petTempleToast: 'Temples were left out because you are traveling with a pet. Remove the pet option to include them.',
       heroTitleNew1: 'Slowly,',
       heroTitleNew2: 'Gyeongbuk.',
       heroSubtitleNew: 'Answer a few quick questions and we’ll build your course. Or start from one of the curated courses below.',
@@ -119,6 +126,46 @@ export default {
       dayTime: 'about {{travel}} driving · about {{stay}} visiting',
       estimateNote: 'Travel times are car estimates from straight-line distance with a road factor, and visit times are averages by place type. Opening hours and closing days are not reflected, so check each place before you go.',
       sparseNote: 'Few places were found in this area, so some days are nearly empty. Add a nearby city or county, or shorten the trip.',
+      why: {
+        title: 'How this course was chosen',
+        must: 'Kept as required',
+        prefer: 'Preferences applied',
+        dates: '{{start}} – {{end}} · {{days}} day(s)',
+        datesNone: 'No dates · {{days}} day(s)',
+        defaults: 'Defaults: travel by car · up to {{hours}} hours per day (travel + visits). Start/end times and transport mode are not collected.',
+        noteBaseDropped: '{{names}} is too far from the other areas to fit this route. Extend the trip or make a separate course.',
+        notePoolWidened: 'Nearby places were not enough, so places up to about {{km}} km from the center were included.',
+        noteFewPlaces: 'Only {{n}} matching places were found (usually {{target}}). Add a neighboring area or change the style for more.',
+        noteFewPlacesDays: 'Only {{n}} matching places were found (usually {{target}}). A {{days}}-day trip fits well; adding a neighboring area can fill the current dates.',
+        noteNoFestival: 'No festival is held in this area during your dates, so the course has none.',
+        noteDayTrimmed: '{{n}} place(s) were removed to keep each day within {{hours}} hours.',
+        noteClosedSkipped: '{{n}} place(s) confirmed closed on your dates were excluded.',
+        reason: {
+          pinned: 'Theme pick', favorite: 'Your favorite', festival: 'Festival on your dates', lodging: 'Stay tonight',
+          unesco: 'World Heritage', popular: 'Popular spot', companion: 'Fits your group', profile: 'Your style', nearby: 'Close to the route',
+        },
+      },
+      check: {
+        title: 'Before you go',
+        hoursUnknown: 'Opening hours and closing days are unconfirmed for {{n}} place(s).',
+        hoursAllKnown: 'Opening info is loaded for every stop. It comes from tourism listings and does not include temporary closures.',
+        loadHours: 'Load opening hours & closing days',
+        loadingHours: 'Loading…',
+        loadFailed: 'Could not load opening info. Please try again later.',
+        movedToast: 'Moved {{n}} place(s) off their closing day.',
+        closedOnDay: 'Closed on visit day',
+        closedWarn: '{{name}} is closed on day {{day}}. Change the day or remove it.',
+        hours: 'Hours {{v}}',
+        rest: 'Closed {{v}}',
+        needCheck: 'Check opening hours',
+        booking: 'Booking {{v}}',
+        bookingLink: 'Booking page',
+        bookingNeedCheck: 'Check if booking is needed',
+        lodging: 'Lodging: {{names}} — availability is not confirmed. Please book directly before you leave.',
+        festival: '{{name}}: {{start}} – {{end}}. Dates can change; check the organizer.',
+        travel: 'Travel times are estimates from straight-line distance with a road correction (car, avg 65 km/h). Check a navigation app for actual times.',
+        overBudget: 'Over {{hours}} hours',
+      },
       dayFilter: 'Filter map by day',
       visited: 'Stops',
       visitedUnit: 'places',
@@ -249,6 +296,10 @@ export default {
       remove: 'remove',
       savedToast: 'Saved. Find it under My Trip > Saved.',
       unsavedToast: 'Removed from saved.',
+
+      courseOnlyFood: 'Restaurants are only used as meal suggestions near the route. Save some places to visit and try again.',
+
+      courseLeftOut: '{{n}} of your saved places did not fit this trip. You can add them from the course editor.',
     },
     place: {
       address: 'Address',

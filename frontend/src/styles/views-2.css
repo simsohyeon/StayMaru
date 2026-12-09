@@ -60,8 +60,9 @@
 
   /* 쉼 지수 · 협업 — 넓은 화면에서 반반. 높이가 달라도 위에서 맞춘다. */
   .course-result__panes {@apply grid gap-6 lg:grid-cols-2}
-  .course-result__pane {@apply h-full}
-  .course-result__pane > * {@apply h-full}
+  /* 패널 안에 블록이 둘(함께 짜기 + 빈 코스로 시작)일 수 있다 — 각자 h-full 이면 높이가 2배로 넘친다. 세로로 쌓고 첫 블록만 늘린다. */
+  .course-result__pane {@apply flex h-full flex-col gap-6}
+  .course-result__pane > :first-child {@apply flex-1}
 
   /* SlowIndexCard — 반원 게이지(종합) + 두 축 막대. */
   .slow-index {@apply space-y-5}
@@ -123,6 +124,15 @@
   .cr-meal__item b {@apply font-semibold text-ink}
   .fest-official {@apply block text-caption font-normal text-muted-soft}
   .cr-note--warn {@apply text-primary}
+  .cr-row__info {@apply text-[11px] leading-snug text-muted-soft}
+  .cr-row__closed {@apply mr-1 font-semibold text-primary}
+  .cr-info {@apply mt-4 rounded-lg border border-hairline bg-card p-4}
+  .cr-info__title {@apply mb-2 text-body-sm font-semibold text-ink}
+  .cr-info__dl {@apply grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption text-muted}
+  .cr-info__dl dt {@apply font-semibold text-muted-soft}
+  .cr-info__line {@apply mt-2 text-caption text-muted-soft}
+  .cr-info__list {@apply list-disc space-y-1.5 pl-4 text-caption text-muted}
+  .cr-info__btn {@apply ml-2 align-middle}
   .cr-day__rule {@apply h-px flex-1 bg-hairline}
 
   /* 코스 방문지 행 — 항상 편집 가능(드래그·상세이동·투표·삭제 통합) */

@@ -30,6 +30,13 @@ export default {
       autoSigunguToast: '거점을 지정하지 않아 {{names}} 기준으로 코스를 만들어요.',
 
       maxNightsToast: '한 번에 6박 7일까지 짤 수 있어요. 앞의 7일로 코스를 만들었어요.',
+
+
+      droppedBaseToast: '{{names}}은(는) 다른 지역과 멀어 이번 일정에서 빠졌어요. 기간을 늘리면 함께 돌 수 있어요.',
+
+
+
+      petTempleToast: '반려동물과 함께라 사찰은 빼고 구성했어요. 사찰을 넣으려면 동반에서 반려동물을 해제해 주세요.',
       heroTitleNew1: '천천히 머무는,',
       heroTitleNew2: '경북.',
       heroSubtitleNew: '챗봇이 묻는 몇 가지에 답하면 코스를 만들어 드려요. 또는 아래 추천 코스 중 하나로 시작하세요.',
@@ -119,6 +126,46 @@ export default {
       dayTime: '이동 약 {{travel}} · 머무름 약 {{stay}}',
       estimateNote: '이동 시간은 직선거리에 도로 보정을 더한 자차 기준 추정이고, 머무름 시간은 장소 유형별 평균이에요. 운영시간·휴무일은 일정에 반영되지 않았으니 방문 전에 각 장소에서 확인해 주세요.',
       sparseNote: '이 지역에서 찾은 장소가 적어 일정이 비는 날이 있어요. 인근 시·군을 함께 고르거나 기간을 줄여 보세요.',
+      why: {
+        title: '이렇게 골랐어요',
+        must: '지킨 조건',
+        prefer: '반영한 선호',
+        dates: '{{start}} ~ {{end}} · {{days}}일',
+        datesNone: '날짜 미정 · {{days}}일',
+        defaults: '기본값: 자가용 이동 · 하루 일정 최대 {{hours}}시간(이동+머무름). 출발·종료 시각과 이동수단은 입력받지 않아요.',
+        noteBaseDropped: '{{names}}은(는) 다른 지역과 너무 멀어 이번 동선에 넣지 못했어요. 기간을 늘리거나 따로 코스를 만들어 보세요.',
+        notePoolWidened: '가까운 곳만으로는 장소가 모자라 중심에서 약 {{km}}km 떨어진 곳까지 포함했어요.',
+        noteFewPlaces: '조건에 맞는 장소가 {{n}}곳뿐이에요(보통 {{target}}곳). 인근 시·군을 함께 고르거나 취향을 바꾸면 늘어나요.',
+        noteFewPlacesDays: '조건에 맞는 장소가 {{n}}곳뿐이에요(보통 {{target}}곳). {{days}}일 일정이면 알맞고, 인근 시·군을 함께 고르면 지금 기간도 채울 수 있어요.',
+        noteNoFestival: '이 지역에서 여행 기간에 열리는 축제를 찾지 못해 축제 없이 만들었어요.',
+        noteDayTrimmed: '하루 일정이 {{hours}}시간을 넘지 않도록 {{n}}곳을 뺐어요.',
+        noteClosedSkipped: '여행 날짜에 휴무가 확인된 {{n}}곳은 후보에서 뺐어요.',
+        reason: {
+          pinned: '테마 지정 장소', favorite: '찜한 장소', festival: '기간 중 열리는 축제', lodging: '이날 숙박',
+          unesco: '세계유산', popular: '많이 찾는 곳', companion: '동반 유형 추천', profile: '선택한 취향', nearby: '동선 가까운 곳',
+        },
+      },
+      check: {
+        title: '출발 전 확인',
+        hoursUnknown: '운영시간·휴무일을 확인하지 못한 곳이 {{n}}곳 있어요.',
+        hoursAllKnown: '모든 방문지의 운영 정보를 불러왔어요. 아래 내용은 관광정보 기준이라 임시 휴무는 반영되지 않아요.',
+        loadHours: '운영시간·휴무일 불러오기',
+        loadingHours: '불러오는 중…',
+        loadFailed: '운영 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.',
+        movedToast: '휴무일과 겹친 {{n}}곳을 문 여는 날로 옮겼어요.',
+        closedOnDay: '방문일 휴무',
+        closedWarn: '{{name}} — {{day}}일차가 휴무일이에요. 날짜를 바꾸거나 코스에서 빼 주세요.',
+        hours: '운영 {{v}}',
+        rest: '휴무 {{v}}',
+        needCheck: '운영시간 확인 필요',
+        booking: '예약 {{v}}',
+        bookingLink: '예약 페이지',
+        bookingNeedCheck: '예약 여부 확인 필요',
+        lodging: '숙박 예약: {{names}} — 예약 가능 여부는 확인되지 않았어요. 출발 전에 직접 예약해 주세요.',
+        festival: '{{name}}: {{start}} ~ {{end}} 개최. 일정이 바뀔 수 있으니 주최 측 공지를 확인하세요.',
+        travel: '이동 시간은 직선거리에 도로 보정을 더한 추정이에요(자가용 평균 시속 65km). 실제 소요는 길찾기 앱으로 확인하세요.',
+        overBudget: '하루 {{hours}}시간 초과',
+      },
       dayFilter: '일차별 지도 보기',
       visited: '방문지',
       visitedUnit: '곳',
@@ -253,6 +300,10 @@ export default {
       remove: '삭제',
       savedToast: '찜에 담았어요. 내 여행 > 찜 목록에서 볼 수 있어요.',
       unsavedToast: '찜을 해제했어요.',
+
+      courseOnlyFood: '맛집은 코스 근처 식사 후보로만 쓰여요. 들를 장소를 찜한 뒤 다시 만들어 주세요.',
+
+      courseLeftOut: '찜한 곳 중 {{n}}곳은 일정에 다 담지 못했어요. 코스 편집에서 직접 추가할 수 있어요.',
     },
     place: {
       address: '주소',

@@ -42,3 +42,14 @@ describe('찜으로 코스 만들기 — 찜한 장소만 사용', () => {
     })
   }
 })
+
+describe('찜으로 코스 만들기 — 멀리 떨어진 찜도 빠지지 않는다', () => {
+  it('찜 4곳 중 2곳이 120km 밖이어도 4곳 모두 담긴다 (찜을 고정으로 넘김)', () => {
+    const places = [fav('attraction', 0), fav('temple', 3), fav('market', 120), fav('seowon', 123)]
+    const course = generateCourse({
+      candidates: places, festivals: [], baseSigungus: [11],
+      duration: 'day', hiddenMode: false, favorites: places, pinned: places, lang: 'ko',
+    })
+    expect(course.items.map((i) => i.place.id).sort()).toEqual(places.map((p) => p.id).sort())
+  })
+})

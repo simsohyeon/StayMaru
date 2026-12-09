@@ -175,6 +175,17 @@ function dedupeRanked(spots: RelatedSpot[], excludeName?: string): RelatedSpot[]
   return out
 }
 
+/**
+ * 여러 기준 관광지의 연관 목록에 자주 등장하는 순으로 — 응답은 기준 관광지(가나다순)마다 연관 50행이라,
+ * 순위만 보고 앞에서 자르면 첫 기준 관광지 주변만 남는다(경주가 감포항 주변 해안으로만 채워졌다).
+ */
+function rankByFrequency(spots: RelatedSpot[]): RelatedSpot[] {
+  const count = new Map<string, number>()
+  for (const s of spots) count.set(normName(s.name), (count.get(normName(s.name)) ?? 0) + 1)
+  // dedupeRanked 가 순위순으로 정렬해 두므로, 안정 정렬로 등장 횟수가 같으면 순위가 앞선다.
+  return dedupeRanked(spots).sort((x, y) => count.get(normName(y.name))! - count.get(normName(x.name))!)
+}
+
 /** 공백 제거 + 소문자 — 기준 관광지명 매칭용. */
 function normName(s: string): string {
   return s.replace(/\s+/g, '').toLowerCase()
@@ -244,7 +255,7 @@ export async function fetchRelatedByArea(
 ): Promise<BigDataResult<RelatedSpot>> {
   const ldongs = ldongsOf(sigunguCode)
   if (ldongs.length === 0) return { items: [], status: 'empty' }
-  const cacheKey = `bigdata:rlte:area:${lang}:${sigunguCode}:n${limit}`
+  const cacheKey = `bigdata:rlte:area:v2:${lang}:${sigunguCode}:n${limit}`
   return cachedFetch(
     cacheKey,
     async () => {
@@ -256,7 +267,8 @@ export async function fetchRelatedByArea(
               baseYm,
               areaCd: GB_LDONG_AREA_CD,
               signguCd,
-              numOfRows: 50,
+              // ponytail: 첫 1,000행(기준 관광지 20~30곳)만 본다. 경주는 전체 약 2,000행 — 순위가 흔들리면 2쪽까지.
+              numOfRows: 1000,
             }),
           ),
         )
@@ -266,7 +278,7 @@ export async function fetchRelatedByArea(
         const merged = perCode.flatMap((r) => r.items)
         lastStatus = perCode[0]?.status ?? 'empty'
         if (merged.length > 0) {
-          const spots = dedupeRanked(merged.map(mapRelated)).slice(0, limit)
+          const spots = rankByFrequency(merged.map(mapRelated)).slice(0, limit)
           return { items: spots, status: spots.length ? 'ok' : 'empty', baseYm }
         }
       }

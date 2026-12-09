@@ -24,7 +24,7 @@ describe('코스 자동 제목', () => {
   it('거점이 없으면 경북으로 떨어진다', () => {
     const c = generateCourse({
       candidates: [place(11)], festivals: [], baseSigungus: [], baseCenter: P,
-      duration: 'day', profiles: ['hidden_gb'], lang: 'ko',
+      duration: '1n2d', profiles: ['hidden_gb'], lang: 'ko', // 후보가 숙소 한 곳뿐이라 당일이면 빈 코스가 된다
     })
     console.log('  fallback:', c.title)
     expect(c.title).toBe('한적한 경북')

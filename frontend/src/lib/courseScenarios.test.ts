@@ -3,10 +3,10 @@
  * DUMP=1 로 돌리면 시나리오별 일정표를 출력한다(수정 전후 비교용).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { generateCourse, planDays } from './courseEngine'
-import { LODGING, mealOptions, splitIntoDays, type DayPlan } from './itinerary'
+import { avoidClosedDays, generateCourse, planDays } from './courseEngine'
+import { CATEGORY_STAY_MINUTES, DAY_BUDGET_MIN, LODGING, mealOptions, splitIntoDays, type DayPlan } from './itinerary'
+import { closedOn } from './openInfo'
 import { estimateMinutes } from './geo'
-import { CATEGORY_STAY_MINUTES } from './slowIndex'
 import { SNAPSHOT_FESTIVALS, SNAPSHOT_PLACES, SNAPSHOT_POPULAR } from '@/test/fixtures/gbSnapshot'
 import type { Companion, Course, CourseProfile, Festival, Place, TripDuration } from '@/types/domain'
 
@@ -23,9 +23,9 @@ const nights = (s: Scenario) => Math.round((Date.parse(s.end) - Date.parse(s.sta
 const durationOf = (s: Scenario): TripDuration => (['day', '1n2d', '2n3d'] as const)[nights(s)] ?? 'custom'
 
 /** Home.generateFromInput 과 같은 방식 — 후보는 고른 시·군에서만 받는다. */
-function run(s: Scenario): Course {
+function run(s: Scenario, patch: (p: Place) => Place = (p) => p): Course {
   return generateCourse({
-    candidates: SNAPSHOT_PLACES.filter((p) => s.sigungus.includes(p.sigunguCode!)),
+    candidates: (SNAPSHOT_PLACES as Place[]).filter((p) => s.sigungus.includes(p.sigunguCode!)).map(patch),
     festivals: SNAPSHOT_FESTIVALS,
     baseSigungus: s.sigungus,
     duration: durationOf(s),
@@ -48,6 +48,7 @@ const SCENARIOS = {
   bonghwaEdge: { label: '봉화 2박3일, 축제가 둘째 날 시작(12/18~20)', sigungus: [8], start: '2026-12-18', end: '2026-12-20', profiles: ['festival_link'] },
   bonghwaLastDay: { label: '봉화 2박3일, 축제가 첫날 끝남(송이축제 ~10/18, 10/18~20)', sigungus: [8], start: '2026-10-18', end: '2026-10-20', profiles: ['festival_link'] },
   week: { label: '안동 6박7일', sigungus: [11], start: '2026-12-12', end: '2026-12-18', profiles: ['known_gb'] },
+  multi: { label: '안동+경주 2박3일', sigungus: [11, 2], start: '2026-12-12', end: '2026-12-14', profiles: ['known_gb'] },
   scarce: { label: '후보 부족 — 칠곡 2박3일(후보 5곳)', sigungus: [22], start: '2026-12-12', end: '2026-12-14', profiles: ['known_gb'] },
 } satisfies Record<string, Scenario>
 const ALL: Scenario[] = Object.values(SCENARIOS)
@@ -63,8 +64,9 @@ function dump(s: Scenario, c: Course): string {
   const lines = [`\n■ ${s.label} → "${c.title}" ${c.items.length}곳 · ${c.totalDistanceKm}km · 이동 ${c.estimatedTravelMinutes}분`]
   for (const d of splitIntoDays(c)) {
     lines.push(`  DAY ${d.day} (${dateOfDay(s, d.day)}) — ${d.items.length}곳 · ${d.distanceKm}km · ${(dayMinutes(d) / 60).toFixed(1)}시간`)
-    for (const it of d.items) lines.push(`     ${it.order}. [${it.place.category}] ${it.place.name} (+${it.distanceFromPrevKm}km)`)
+    for (const it of d.items) lines.push(`     ${it.order}. [${it.place.category}] ${it.place.name} (+${it.distanceFromPrevKm}km)${it.reason ? ` ← ${it.reason}` : ''}`)
   }
+  for (const n of c.notes ?? []) lines.push(`  ※ ${JSON.stringify(n)}`)
   return lines.join('\n')
 }
 
@@ -200,8 +202,8 @@ describe('코스 시나리오(실데이터 스냅샷)', () => {
   it('하루 일정량 — 이동+체류가 하루 9시간을 넘지 않고, 한 구간은 기간별 상한(1박 이하 50km·2박 75km) 안이다', () => {
     for (const s of ALL) {
       everySeed(s, (c, days) => {
-        for (const d of days) expect(dayMinutes(d), `${s.label} DAY ${d.day}`).toBeLessThanOrEqual(9 * 60)
-        const limit = nights(s) >= 2 ? 75 : 50
+        for (const d of days) expect(dayMinutes(d), `${s.label} DAY ${d.day}`).toBeLessThanOrEqual(DAY_BUDGET_MIN)
+        const limit = (nights(s) >= 2 ? 75 : 50) * (s.sigungus.length > 1 ? 2 : 1)
         for (const it of c.items) expect(it.distanceFromPrevKm, `${s.label}: ${it.place.name}`).toBeLessThanOrEqual(limit)
       })
     }
@@ -213,6 +215,78 @@ describe('코스 시나리오(실데이터 스냅샷)', () => {
       expect(days).toHaveLength(3)
       for (const d of days) expect(d.items.length).toBeGreaterThan(0)
     })
+  })
+})
+
+describe('확인된 휴무·선정 이유·조정 내역', () => {
+  afterEach(() => vi.restoreAllMocks())
+  // 2026-12-12 는 토요일, 12-13 은 일요일.
+  const closedSat = (p: Place): Place => (p.category === 'festival' ? p : { ...p, restDate: '매주 토요일' })
+
+  it('closedOn — 요일이 분명할 때만 판정하고, 모르면 undefined', () => {
+    expect(closedOn('매주 월요일', '20261214')).toBe(true)
+    expect(closedOn('매주 월요일', '20261212')).toBe(false)
+    expect(closedOn('연중무휴', '20261214')).toBe(false)
+    expect(closedOn('둘째·넷째 주 월요일', '20261214')).toBeUndefined()
+    expect(closedOn('3월, 11월 2번째 월요일 (단, 정원은 정상 운영)', '20261214')).toBeUndefined()
+    expect(closedOn('매주 주말', '20261213')).toBe(true)
+    expect(closedOn(undefined, '20261214')).toBeUndefined()
+    expect(closedOn('설날·추석 당일', '20261214')).toBeUndefined()
+  })
+
+  it('당일 — 그날 휴무가 확인된 곳은 넣지 않는다', () => {
+    // 불국사·석굴암만 토요일 휴무로 표시 → 토요일 당일 코스에 둘 다 없어야 한다.
+    const patch = (p: Place): Place => (/불국사|석굴암/.test(p.name) ? { ...p, restDate: '매주 토요일' } : p)
+    everySeed(SCENARIOS.gyeongjuKids, () => undefined)
+    for (const seed of SEEDS) {
+      seedRandom(seed)
+      const c = run(SCENARIOS.gyeongjuKids, patch)
+      expect(c.items.length).toBeGreaterThan(0)
+      for (const it of c.items) expect(closedOn(it.place.restDate, '20261212'), it.place.name).not.toBe(true)
+      expect(c.notes?.some((n) => n.code === 'closedSkipped')).toBe(true)
+    }
+  })
+
+  it('1박 이상 — 휴무일에 놓일 방문지는 문 여는 날로 옮긴다(밤 숙소 제외)', () => {
+    for (const seed of SEEDS) {
+      seedRandom(seed)
+      const c = run(SCENARIOS.andong, closedSat)
+      const days = splitIntoDays(c)
+      for (const d of days) {
+        for (const [i, it] of d.items.entries()) {
+          const nightBed = d.day < days.length && i === d.items.length - 1 && LODGING.has(it.place.category)
+          if (!nightBed) expect(closedOn(it.place.restDate, dateOfDay(SCENARIOS.andong, d.day)), `DAY ${d.day} ${it.place.name}`).not.toBe(true)
+        }
+      }
+    }
+  })
+
+  it('avoidClosedDays — 운영 정보를 나중에 불러와도 휴무일과 겹친 곳을 다른 날로 옮긴다', () => {
+    seedRandom(1)
+    const c = run(SCENARIOS.andong)
+    const first = c.items[0]
+    const withInfo = { ...c, items: c.items.map((it) => (it === first ? { ...it, place: { ...it.place, restDate: '매주 토요일' } } : it)) }
+    const fixed = avoidClosedDays(withInfo)
+    expect(fixed.moved).toBe(1)
+    expect(splitIntoDays(fixed.course)[1].items.map((it) => it.place.id)).toContain(first.place.id)
+    expect(fixed.course.items).toHaveLength(c.items.length)
+  })
+
+  it('모든 방문지에 뽑힌 이유가 붙고, 반영한 선호가 코스에 남는다', () => {
+    for (const s of ALL) {
+      everySeed(s, (c) => {
+        for (const it of c.items) expect(it.reason, `${s.label}: ${it.place.name}`).toBeTruthy()
+        expect(c.basis?.profiles).toEqual(s.profiles)
+      })
+    }
+    everySeed(SCENARIOS.bonghwaIn, (c) => expect(c.items.find((it) => it.place.category === 'festival')?.reason).toBe('festival'))
+  })
+
+  it('조정 내역 — 후보 부족은 알맞은 일수를, 축제 없음은 그 사실을 남긴다', () => {
+    everySeed(SCENARIOS.scarce, (c) => expect(c.notes).toContainEqual({ code: 'fewPlaces', n: 5, target: 8, days: 2 }))
+    everySeed(SCENARIOS.bonghwaOut, (c) => expect(c.notes?.map((n) => n.code)).toContain('noFestival'))
+    everySeed(SCENARIOS.bonghwaIn, (c) => expect(c.notes?.map((n) => n.code) ?? []).not.toContain('noFestival'))
+    everySeed(SCENARIOS.andong, (c) => expect(c.notes).toBeUndefined())
   })
 })
 
@@ -228,6 +302,16 @@ describe('planDays', () => {
     expect(plan.find((x) => x.place.id === 'f')!.day).toBe(2)
     const day1 = plan.filter((x) => x.day === 1)
     expect(day1[day1.length - 1].place.id).toBe('h')
+  })
+
+  it('개수로 자르면 다음 날 되돌아가야 하는 곳은 가까운 날로 옮긴다', () => {
+    // 개수로 자르면 셋째 날이 d → c 인데, d 는 둘째 날 이동 경로(h1 → b1) 위에 있고 c 는 둘째 날 숙소(h2) 바로 옆이다.
+    // d 를 둘째 날 가는 길에 들르면 셋째 날 40km 를 내려갔다 되돌아오지 않아도 된다.
+    const route = [at('a1', 'attraction', 36.0), at('a2', 'attraction', 36.01), at('h1', 'hanok', 36.02), at('b1', 'attraction', 36.9), at('b2', 'attraction', 36.91), at('h2', 'hanok', 36.92), at('d', 'attraction', 36.55), at('c', 'attraction', 36.93)]
+    const plan = planDays(route, { lat: 36, lng: 128 }, 3)!
+    expect(plan.find((x) => x.place.id === 'd')!.day).toBe(2)
+    expect(plan.filter((x) => x.day === 2).pop()!.place.id).toBe('h2')
+    expect(plan.filter((x) => x.day === 3).map((x) => x.place.id)).toEqual(['c'])
   })
 
   it('당일은 일차를 배정하지 않는다', () => {

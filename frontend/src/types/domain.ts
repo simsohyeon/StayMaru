@@ -75,6 +75,8 @@ export interface Place {
   openHours?: string
   /** 휴무일 */
   restDate?: string
+  /** 상세 정보(운영시간·휴무·예약)를 조회해 봤는가 — true 인데 값이 비어 있으면 원본에 정보가 없는 것 */
+  infoChecked?: boolean
   /** 안내 센터 / 문의 전화 (관광지의 infocenter, 축제의 sponsor1tel 등) */
   infoCenter?: string
   /** 주차 안내 */
@@ -171,6 +173,8 @@ export interface CourseItem {
   day?: number
   /** 직전 장소로부터의 직선 거리(km). 첫 장소는 거점(baseCenter)으로부터의 거리 */
   distanceFromPrevKm: number
+  /** 이 장소가 뽑힌 이유 — 엔진이 붙인다. 사용자가 직접 넣은 장소에는 없다. */
+  reason?: PickReason
   /** 협업 — 이 장소를 추가한 기여자 id(CollabContributor.id). 여행 릴레이 태그에 사용. */
   addedBy?: string
   /** 협업 — 이 장소에 하트를 누른 기여자 id 목록. 투표/하트 합산에 사용. */
@@ -187,7 +191,32 @@ export interface CollabContributor {
   color: string
 }
 
+/** 장소가 뽑힌 이유 — 고정·찜·축제·숙박·세계유산·연관 관광지 인기·동반 유형·취향·동선 보충 */
+export type PickReason = 'pinned' | 'favorite' | 'festival' | 'lodging' | 'unesco' | 'popular' | 'companion' | 'profile' | 'nearby'
+
+/**
+ * 코스를 만들며 조건을 넓히거나 줄인 내역 — 결과 화면이 이유를 그대로 보여 준다.
+ *  baseDropped  고른 시·군 중 동선에 못 넣은 곳(codes)
+ *  poolWidened  가까운 후보가 모자라 중심에서 km 떨어진 곳까지 포함
+ *  fewPlaces    후보가 모자라 목표(target)보다 적은 n곳 — days 가 있으면 그 일수가 알맞다
+ *  noFestival   축제 연계를 골랐지만 기간·지역에 열리는 축제가 없음
+ *  dayTrimmed   하루 일정 한도를 넘어 n곳을 뺌
+ *  closedSkipped 여행 날짜에 휴무가 확인된 n곳을 후보에서 뺌
+ */
+export interface CourseNote {
+  code: 'baseDropped' | 'poolWidened' | 'fewPlaces' | 'noFestival' | 'dayTrimmed' | 'closedSkipped'
+  n?: number
+  target?: number
+  days?: number
+  km?: number
+  codes?: number[]
+}
+
 export interface Course {
+  /** 추천에 반영한 선호 — 결과 화면의 '이렇게 골랐어요'에 쓴다. 예전 코스에는 없다. */
+  basis?: { profiles: CourseProfile[]; companions: Companion[] }
+  /** 조건을 넓히거나 줄인 내역. 없으면 요청 조건 그대로 만든 코스. */
+  notes?: CourseNote[]
   id: string
   title: string
   /** 사용자가 선택한 거점 sigunguCode 목록 */

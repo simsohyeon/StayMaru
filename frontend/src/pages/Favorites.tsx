@@ -65,6 +65,12 @@ export default function Favorites() {
   async function buildFromFavorites() {
     setGenerating(true)
     try {
+      // 맛집은 방문지가 아니라 식사 후보로만 쓰인다 — 맛집만 찜했으면 빈 코스로 넘어가지 않고 알린다.
+      const visitable = places.filter((p) => p.category !== 'restaurant')
+      if (visitable.length === 0) {
+        pushToast(t('favorites.courseOnlyFood'), { type: 'info', duration: 5000 })
+        return
+      }
       const sigunguCodes = Array.from(
         new Set(places.map((p) => p.sigunguCode).filter((x): x is number => !!x)),
       ).slice(0, 3)
@@ -72,7 +78,7 @@ export default function Favorites() {
       // 않는다. 사용자가 고른 곳만 나와야 해서, 장소·축제 모두 찜 목록으로 한정한다.
       // 기간은 찜 개수에 맞춘다(당일 ~4곳 / 1박2일 ~6곳 / 그 이상 2박3일).
       const duration: TripDuration =
-        places.length <= 4 ? 'day' : places.length <= 6 ? '1n2d' : '2n3d'
+        visitable.length <= 4 ? 'day' : visitable.length <= 6 ? '1n2d' : '2n3d'
       const course = generateCourse({
         candidates: places,
         festivals,
@@ -80,8 +86,12 @@ export default function Favorites() {
         duration,
         hiddenMode: false,
         favorites: places,
+        // 찜한 곳은 고정으로 넘긴다 — 점수·반경·구간 상한에 걸려 말없이 빠지지 않게(여러 시·군을 찜하면 먼 쪽이 빠졌다).
+        pinned: visitable,
         lang,
       })
+      const left = visitable.filter((p) => !course.items.some((it) => it.place.id === p.id)).length
+      if (left > 0) pushToast(t('favorites.courseLeftOut', { n: left }), { type: 'info', duration: 6000 })
       setCurrent(course)
       nav('/course')
     } catch (err) {

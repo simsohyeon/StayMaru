@@ -1,6 +1,7 @@
 import { findSigungu } from '@/constants/sigungu'
 import { quietRankFor, visitorBoostFor } from '@/lib/visitorIndex'
-import type { CategoryId, Course, Lang } from '@/types/domain'
+import { CATEGORY_STAY_MINUTES } from '@/lib/itinerary'
+import type { Course, Lang } from '@/types/domain'
 
 /**
  * Slow Travel Index — 코스를 두 축으로 평가한다.
@@ -19,19 +20,7 @@ export interface SlowIndex {
   totalTravelMinutes: number
 }
 
-/** 카테고리별 권장 체류 시간(분). 머무름 지수 분자 합산에 사용. */
-export const CATEGORY_STAY_MINUTES: Record<CategoryId, number> = {
-  hanok: 90,         // 한옥 — 차담·툇마루 머무름 기준 (1박 시 별도)
-  templestay: 240,   // 템플스테이 — 반나절 프로그램
-  seowon: 60,        // 서원 — 강당·서적 관람
-  temple: 75,        // 사찰 — 대웅전 + 부속전각 + 차담
-  experience: 120,   // 전통체험 — 도자기·차·탈춤 등
-  market: 60,        // 전통시장 — 식사 포함
-  restaurant: 60,    // 맛집 — 식사 한 끼
-  trail: 90,         // 둘레길·옛길 — 약 3~4km 보행
-  attraction: 60,    // 일반 관광지
-  festival: 90,      // 축제 — 관람·체험
-}
+export { CATEGORY_STAY_MINUTES }
 
 export function calcSlowIndex(course: Course): SlowIndex {
   const totalStayMinutes = course.items.reduce(

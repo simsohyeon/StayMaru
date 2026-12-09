@@ -1,11 +1,12 @@
 // 이 모듈은 서버(api/course.ts)에서도 번들돼 실행된다 — 서버 번들러는 경로 별칭을 모르므로 상대 경로 + .js 확장자로,
 // 그리고 브라우저 전용 모듈(axios·IndexedDB·React)을 끌고 오지 않는 순수 모듈만 import 한다.
 import { PROFILE_WEIGHTS, type ProfileWeights } from '../constants/profileWeights.js'
-import { findSigungu } from '../constants/sigungu.js'
+import { findSigungu, isInGyeongbuk } from '../constants/sigungu.js'
 import { visitorBoostFor } from './visitorIndex.js'
 import { isoToYmd } from './ymd.js'
 import { estimateMinutes, haversineKm } from './geo.js'
-import { LODGING, daysOf } from './itinerary.js'
+import { CATEGORY_STAY_MINUTES, DAY_BUDGET_MIN, LODGING, daysOf, splitIntoDays } from './itinerary.js'
+import { closedOn, ymdOfDay as ymdOfDayIso } from './openInfo.js'
 import type { RainHint } from './rainHint.js'
 import type {
   CategoryId,
@@ -13,6 +14,8 @@ import type {
   Companion,
   Course,
   CourseItem,
+  CourseNote,
+  PickReason,
   CourseProfile,
   DateRange,
   Festival,
@@ -70,15 +73,22 @@ function nameKey(s: string): string {
  */
 function fameMult(p: Place, popularKeys: string[]): number {
   let m = 1
-  if (p.name.includes('유네스코')) m *= 1.5
-  const key = nameKey(p.name)
-  if (key.length >= 2 && popularKeys.length > 0) {
-    // 짧은 쪽이 3자 미만이면 부분일치가 우연히 맞는다("경주" 등) — 완전일치만 인정.
-    const idx = popularKeys.findIndex((k) => k === key || (Math.min(k.length, key.length) >= 3 && (k.includes(key) || key.includes(k))))
-    if (idx >= 0) m *= 1.8 - 0.8 * (idx / popularKeys.length)
-  }
+  // 세계유산은 연관 관광지 1위와 같은 급으로 — 1.5배면 석굴암이 인기 목록에 든 일반 관광지에 늘 밀린다.
+  if (p.name.includes('유네스코')) m *= 1.8
+  const idx = popularRank(p, popularKeys)
+  if (idx >= 0) m *= 1.8 - 0.8 * (idx / popularKeys.length)
   if (p.thumbnail) m *= 1.1
   return m
+}
+
+/** 연관 관광지 순위(0부터). 목록에 없으면 -1. */
+function popularRank(p: Place, popularKeys: string[]): number {
+  const key = nameKey(p.name)
+  if (key.length < 2) return -1
+  // 짧은 쪽이 3자 미만이면 부분일치가 우연히 맞는다("경주" 등) — 완전일치만 인정.
+  // 부분일치는 앞에 지역명이 붙은 경우만("경주 불국사" ↔ "불국사"). 아무 데나 포함이면 "불국사한옥팜스테이"가
+  // 불국사의 인기를 가져가 석굴암을 밀어낸다.
+  return popularKeys.findIndex((k) => k === key || (Math.min(k.length, key.length) >= 3 && (k.endsWith(key) || key.endsWith(k))))
 }
 
 /**
@@ -174,8 +184,11 @@ function durationProfileFor(duration: TripDuration, range?: DateRange): Duration
   }
 }
 
+/** 울릉군 — 배로만 닿는 섬이라 내륙 시·군과 하루 동선으로 묶지 않는다. */
+const ULLEUNG = 17
+
 /**
- * 거점 시군마다 최소 1곳 — 빠진 거점이 있으면 그 시군의 최고 점수 후보를 넣고,
+ * 거점 시군마다 최소 개수 — 모자란 거점이 있으면 그 시군의 최고 점수 후보를 넣고,
  * 가장 많이 뽑힌 시군의 최저 점수 장소(축제 제외)를 뺀다. 교체할 게 없으면 한 곳을 추가한다.
  */
 function ensureEveryBase(
@@ -183,35 +196,40 @@ function ensureEveryBase(
   usedIds: Set<string>,
   scored: { place: Place; score: number }[],
   baseSigungus: number[],
+  keepIds: Set<string>,
+  /** 시군마다 채울 최소 개수 — 목표 ÷ (거점 수 + 1). 2곳·6곳이면 2곳씩, 3곳·8곳이면 2곳씩은 보장 */
+  minEach: number,
 ): void {
   const scoreOfId = new Map(scored.map((s) => [s.place.id, s.score]))
+  const countOf = (sg: number | undefined) => picked.filter((p) => p.sigunguCode === sg).length
   for (const sg of baseSigungus) {
-    if (picked.some((p) => p.sigunguCode === sg)) continue
-    const cand = scored.find(
-      (s) => s.place.sigunguCode === sg && !usedIds.has(s.place.id) && s.place.category !== 'festival',
-    )
-    if (!cand) continue
-    const counts = new Map<number | undefined, number>()
-    for (const p of picked) counts.set(p.sigunguCode, (counts.get(p.sigunguCode) ?? 0) + 1)
-    let victimIdx = -1
-    let victimKey = -Infinity
-    picked.forEach((p, i) => {
-      if (p.category === 'festival') return
-      const cnt = counts.get(p.sigunguCode) ?? 0
-      if (cnt <= 1) return // 그 시군의 유일한 장소는 빼지 않는다
-      const key = cnt * 1e6 - (scoreOfId.get(p.id) ?? 0) // 많이 뽑힌 시군 우선, 그 안에서 저점수
-      if (key > victimKey) {
-        victimKey = key
-        victimIdx = i
+    for (let guard = 0; guard < minEach && countOf(sg) < minEach; guard++) {
+      const cand = scored.find(
+        (s) => s.place.sigunguCode === sg && !usedIds.has(s.place.id) && s.place.category !== 'festival',
+      )
+      if (!cand) break
+      let victimIdx = -1
+      let victimKey = -Infinity
+      picked.forEach((p, i) => {
+        // 축제·고정 장소·숙소는 빼지 않는다(숙소를 빼면 잘 곳이 모자란 밤이 생긴다)
+        if (p.category === 'festival' || LODGING.has(p.category) || keepIds.has(p.id) || p.sigunguCode === sg) return
+        const cnt = countOf(p.sigunguCode)
+        if (cnt <= minEach) return // 다른 시군을 최소 개수 아래로 내리지 않는다
+        const key = cnt * 1e6 - (scoreOfId.get(p.id) ?? 0) // 많이 뽑힌 시군 우선, 그 안에서 저점수
+        if (key > victimKey) {
+          victimKey = key
+          victimIdx = i
+        }
+      })
+      if (victimIdx === -1) {
+        if (countOf(sg) > 0) break // 뺄 곳이 없으면 1곳까지만 추가로 넣는다
+        picked.push(cand.place)
+      } else {
+        usedIds.delete(picked[victimIdx].id)
+        picked[victimIdx] = cand.place
       }
-    })
-    if (victimIdx === -1) {
-      picked.push(cand.place)
-    } else {
-      usedIds.delete(picked[victimIdx].id)
-      picked[victimIdx] = cand.place
+      usedIds.add(cand.place.id)
     }
-    usedIds.add(cand.place.id)
   }
 }
 
@@ -233,10 +251,28 @@ export function generateCourse(opts: GenerateOptions): Course {
     title,
     variety = 0,
   } = opts
-  const popularKeys = (opts.popularNames ?? []).map(nameKey).filter(Boolean)
+  // "환호공원/스페이스워크"·"소노캄/경주" 처럼 '/' 뒤는 부속 표기라 앞부분만 쓴다.
+  const popularKeys = (opts.popularNames ?? []).map((n) => nameKey(n.split('/')[0])).filter(Boolean)
   // 맛집은 방문지로 뽑지 않는다 — 동선이 정해진 뒤 가까운 곳을 식사 후보로 붙인다.
-  const restaurants = opts.candidates.filter((c) => c.category === 'restaurant')
-  const candidates = opts.candidates.filter((c) => c.category !== 'restaurant')
+  // 좌표가 경북 밖인 후보는 버린다 — TourAPI 에 좌표 (0,0) 인 장소가 섞여 오는데(경주 월성 등), 그대로 두면
+  // 거점 중심(후보 좌표 평균)이 수십 km 밀려 반경 계산이 통째로 어긋난다(경주 중심이 고령 부근으로 갔다).
+  const located = opts.candidates.filter((c) => c.position && isInGyeongbuk(c.position))
+  const restaurants = located.filter((c) => c.category === 'restaurant')
+  // 축제도 후보에서 뺀다 — 관광정보 검색에 날짜 없는 축제가 섞여 와, 12월 코스에 10월 축제가 방문지로 들어갔다.
+  // 축제는 기간을 확인한 festivals 에서만 고른다.
+  // 단, 찜 코스(날짜 없이 찜한 것만으로 짜는 경로)에서 찜한 축제 유형 장소는 남긴다 — 사용자가 직접 고른 곳이다.
+  const keepFest = new Set(dateRange ? [] : favorites.map((f) => f.id))
+  let candidates = located.filter((c) => c.category !== 'restaurant' && (c.category !== 'festival' || keepFest.has(c.id)))
+
+  // 확인된 휴무 — 여행 기간 내내 쉬는 곳은 후보에서 뺀다(지켜야 하는 조건). 휴무 정보가 없는 곳은 그대로 두고 결과에서 '확인 필요'로 보인다.
+  const notes: CourseNote[] = []
+  const tripYmds = dateRange ? Array.from({ length: daysOf(duration, dateRange) }, (_, d) => ymdOfDayIso(dateRange.start, d + 1)) : []
+  const pinnedIds = new Set(pinned.map((p) => p.id))
+  const beforeClosed = candidates.length
+  if (tripYmds.length > 0) {
+    candidates = candidates.filter((c) => pinnedIds.has(c.id) || !tripYmds.every((y) => closedOn(c.restDate, y) === true))
+  }
+  if (candidates.length < beforeClosed) notes.push({ code: 'closedSkipped', n: beforeClosed - candidates.length })
 
   // profiles 정규화 — profiles[] 우선, 단일 profile 폴백, 둘 다 비면 빈 배열(아무 선택 안 함 → known 디폴트)
   const activeProfiles: CourseProfile[] =
@@ -253,11 +289,30 @@ export function generateCourse(opts: GenerateOptions): Course {
     return emptyCourse({ ...opts, profile: primaryProfile, hiddenMode })
   }
 
+  // 여러 거점 — 함께 돌 수 있는 시·군만 남긴다. 시·군 중심끼리 구간 상한의 2배 넘게 떨어져 있으면(울릉은 항상)
+  // 먼저 고른 쪽을 기준으로 나머지를 뺀다. 섞어 두면 한두 곳만 끼어 200km 구간이 생기거나 한쪽이 1곳만 남는다.
+  const baseCenters = new Map<number, LatLng>()
+  for (const sg of baseSigungus) {
+    const ps = candidates.filter((c) => c.sigunguCode === sg)
+    if (ps.length > 0) baseCenters.set(sg, centroid(ps.map((p) => p.position)))
+  }
+  if (baseCenters.size > 1) {
+    const reach = durationProfileFor(duration, dateRange).legLimitKm * 2
+    const order = baseSigungus.filter((sg) => baseCenters.has(sg))
+    const first = baseCenters.get(order[0])!
+    for (const sg of order.slice(1)) {
+      if (sg === ULLEUNG || order[0] === ULLEUNG || haversineKm(first, baseCenters.get(sg)!) > reach) baseCenters.delete(sg)
+    }
+    candidates = candidates.filter((c) => c.sigunguCode === undefined || !baseSigungus.includes(c.sigunguCode) || baseCenters.has(c.sigunguCode))
+  }
+  // 이후 계산은 남은 거점만 쓴다(결과의 baseSigungus 는 사용자가 고른 그대로 둔다).
+  const bases = baseSigungus.filter((sg) => baseCenters.has(sg) || baseCenters.size === 0)
+
   // 멀티 프로필 — 카테고리별 max 가중치 머지. hiddenAreaBonus 도 max.
   const weights: ProfileWeights = mergeWeights(
     activeProfiles.length > 0 ? activeProfiles : [primaryProfile],
   )
-  const baseCenter = opts.baseCenter ?? inferBaseCenter(baseSigungus, candidates)
+  const baseCenter = opts.baseCenter ?? inferBaseCenter(bases, candidates)
   const favoriteIds = new Set(favorites.map((f) => f.id))
   const durProfile = durationProfileFor(duration, dateRange)
 
@@ -268,8 +323,8 @@ export function generateCourse(opts: GenerateOptions): Course {
   // 좌표 누락 축제는 (0,0) — Null Island 로 매핑돼 거리 계산·지도 폴리라인이 폭발하므로 제외.
   const withCoords = dateMatched.filter((f) => f.position.lat !== 0 && f.position.lng !== 0)
   const matchingFestivals =
-    baseSigungus.length > 0
-      ? withCoords.filter((f) => f.sigunguCode !== undefined && baseSigungus.includes(f.sigunguCode))
+    bases.length > 0
+      ? withCoords.filter((f) => f.sigunguCode !== undefined && bases.includes(f.sigunguCode))
       : withCoords
 
   // 0) Hard cutoff — 부족해도 전체 풀로 한 번에 풀지 않는다(그게 100km 점프의 씨앗).
@@ -285,6 +340,12 @@ export function generateCourse(opts: GenerateOptions): Course {
     )
   }
   if (workingPool.length < durProfile.target) workingPool = candidates
+  // 거점이 여럿이면 고른 시·군의 후보는 반경 밖이어도 남긴다 — 중심(후보 평균)에서 먼 쪽 시·군이 통째로 잘려,
+  // 안동+경주를 골라도 한쪽만 도는 코스가 됐다(다중 거점의 36%).
+  else if (bases.length > 1) {
+    const inPool = new Set(workingPool.map((c) => c.id))
+    workingPool = [...workingPool, ...candidates.filter((c) => !inPool.has(c.id) && c.sigunguCode !== undefined && bases.includes(c.sigunguCode))]
+  }
 
   // 동반자 가중치 — 카테고리 multiplier 병합 + 무장애/반려동물 장소 가산 플래그
   const companionMult = mergeCompanionMult(companions)
@@ -295,7 +356,9 @@ export function generateCourse(opts: GenerateOptions): Course {
   const scored = workingPool.map((p) => ({
     place: p,
     score:
-      scoreOf(p, weights, hiddenMode, favoriteIds, baseCenter, baseSigungus, durProfile, rainHint, companionMult, accessibleMode, petMode) *
+      // 거점이 여럿이면 거리 감점은 그 장소가 속한 시·군의 중심 기준 — 전체 평균 기준이면 후보가 많은 시·군 쪽으로 중심이 쏠려
+      // 다른 시·군은 전부 '먼 곳'이 되고 1곳만 남는다.
+      scoreOf(p, weights, hiddenMode, favoriteIds, (bases.length > 1 && p.sigunguCode !== undefined && baseCenters.get(p.sigunguCode)) || baseCenter, bases, durProfile, rainHint, companionMult, accessibleMode, petMode) *
       fameMult(p, popularKeys) *
       (variety > 0 ? 1 + Math.random() * variety : 1),
   }))
@@ -306,8 +369,23 @@ export function generateCourse(opts: GenerateOptions): Course {
   const quotas = buildQuotasMulti(activeProfiles.length > 0 ? activeProfiles : [primaryProfile], desired, durProfile.allowLodging, hasFestivalLink)
   // 동반자 시그니처 카테고리 슬롯 보장 — 점수 가중만으로는 quota 에 막혀 못 들어오는 걸 보완.
   applyCompanionQuotas(quotas, companions)
+  const quotaCats = new Set((Object.keys(quotas) as CategoryId[]).filter((c) => quotas[c]))
   const picked: Place[] = []
   const usedIds = new Set<string>()
+  // 같은 유형에서 이름이 같은 곳(원본에 id 만 다른 같은 장소), 30m 안에 붙은 숙소(한 건물의 두 숙소)는 한 번만.
+  // 지역명만 앞에 붙은 같은 곳("왜관시장" ↔ "칠곡 왜관시장 (1, 6일)")도 300m 안이면 같은 장소로 본다.
+  const sameName = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 3 && (a.endsWith(b) || b.endsWith(a)))
+  const clashes = (p: Place) =>
+    picked.some(
+      (q) =>
+        // 같은 자리(300m 안)에 이름이 같으면 유형이 달라도 같은 곳이다 — 한 고택이 관광지와 숙소로 따로 등록돼 있다.
+        (haversineKm(q.position, p.position) < 0.3 && sameName(nameKey(q.name), nameKey(p.name))) ||
+        (q.category === p.category &&
+          (nameKey(q.name) === nameKey(p.name) || (LODGING.has(p.category) && haversineKm(q.position, p.position) < 0.03))),
+    )
+
+  const sameSpot = (p: Place, among: Place[]) =>
+    among.some((q) => haversineKm(q.position, p.position) < 0.3 && sameName(nameKey(q.name), nameKey(p.name)))
 
   // 0) 운영자가 고정한 장소 — 점수·quota 를 거치지 않고 먼저 자리를 잡는다.
   //    그만큼 해당 카테고리 quota 를 줄여, 고정 장소가 있다고 코스가 길어지지는 않게 한다.
@@ -320,15 +398,6 @@ export function generateCourse(opts: GenerateOptions): Course {
     if (quotas[p.category]) quotas[p.category] = Math.max(0, quotas[p.category]! - 1)
   }
 
-  for (const cat of Object.keys(quotas) as CategoryId[]) {
-    const need = quotas[cat]
-    if (!need) continue
-    const fromCat = scored.filter((s) => s.place.category === cat && !usedIds.has(s.place.id))
-    for (let i = 0; i < need && i < fromCat.length; i++) {
-      picked.push(fromCat[i].place)
-      usedIds.add(fromCat[i].place.id)
-    }
-  }
   // 축제 — 축제연계 프로필 + 여행 기간에 열리는 축제가 있으면 거점에서 가장 가까운 1개를 예약.
   const chosenFest =
     hasFestivalLink && matchingFestivals.length > 0
@@ -336,26 +405,60 @@ export function generateCourse(opts: GenerateOptions): Course {
           haversineKm(baseCenter, f.position) < haversineKm(baseCenter, best.position) ? f : best,
         )
       : undefined
+  // 축제 자리가 예약돼 있으면 그만큼 비워 둔다 — quota·보충이 목표를 다 채우면 축제가 한 곳 초과로 붙는다(당일 4곳 목표에 5곳).
+  const fillTarget = chosenFest ? desired - 1 : desired
+
+  const knownOnly = popularKeys.length > 0 && activeProfiles.every((p) => p === 'known_gb')
+  for (const cat of Object.keys(quotas) as CategoryId[]) {
+    const need = quotas[cat]
+    if (!need) continue
+    // 목표 개수에서 멈춘다 — 고정 장소가 quota 없는 유형이면 그만큼 초과됐다(당일 4곳 목표에 7곳).
+    // 대표 코스만 골랐고 인기 신호가 있으면, 서원·시장 자리는 알려진 곳(세계유산·연관 관광지)에만 준다 — 경주향교·성동시장이
+    // 자리를 차지해 당일 코스에 첨성대·동궁과 월지가 못 들어갔다. 소수서원·풍기인삼시장처럼 알려진 곳은 그대로 자리를 받는다.
+    const famousOnly = knownOnly && (cat === 'seowon' || cat === 'market')
+    const fromCat = scored.filter(
+      (s) =>
+        s.place.category === cat &&
+        !usedIds.has(s.place.id) &&
+        (!famousOnly || s.place.name.includes('유네스코') || popularRank(s.place, popularKeys) >= 0),
+    )
+    let got = 0
+    for (const s of fromCat) {
+      // 목표 개수에서 멈춘다 — 고정 장소가 quota 없는 유형이면 그만큼 초과됐다(당일 4곳 목표에 7곳).
+      if (got >= need || picked.length >= fillTarget) break
+      if (clashes(s.place)) continue
+      picked.push(s.place)
+      usedIds.add(s.place.id)
+      got++
+    }
+  }
+
+  // 당일 코스 — 유형별 자리(한옥 감성의 고택 한 곳)로 못 들어온 숙소는 이후 보충·교체 후보에서 뺀다.
+  // 점수만 깎아 두면 후보가 모자란 지역에서 마지막 보충으로 숙소가 들어왔다. 찜한 곳은 남긴다.
+  if (!durProfile.allowLodging) {
+    for (let i = scored.length - 1; i >= 0; i--) {
+      const p = scored[i].place
+      if (LODGING.has(p.category) && !usedIds.has(p.id) && !favoriteIds.has(p.id)) scored.splice(i, 1)
+    }
+  }
 
   // 부족분은 점수 순으로 보충 (FR-17 — 찜 부족 시 동일 카테고리·인근 보완)
-  // 축제 슬롯이 예약돼 있으면 그만큼 비워 둔다 — 보충이 다 채우면 축제가 desired+1 번째로 초과된다.
-  const fillTarget = chosenFest ? desired - 1 : desired
   for (const s of scored) {
     if (picked.length >= fillTarget) break
-    if (!usedIds.has(s.place.id)) {
+    if (!usedIds.has(s.place.id) && !clashes(s.place)) {
       picked.push(s.place)
       usedIds.add(s.place.id)
     }
   }
 
-  if (chosenFest && !usedIds.has(chosenFest.id) && !picked.some((p) => p.category === 'festival')) {
+  if (chosenFest && picked.length < desired && !usedIds.has(chosenFest.id) && !picked.some((p) => p.category === 'festival')) {
     picked.push(chosenFest)
     usedIds.add(chosenFest.id)
   }
   // 예약 슬롯을 축제로 못 채운 경우(이미 축제 포함 등) 일반 후보로 마저 채운다.
   for (const s of scored) {
     if (picked.length >= desired) break
-    if (!usedIds.has(s.place.id)) {
+    if (!usedIds.has(s.place.id) && !clashes(s.place)) {
       picked.push(s.place)
       usedIds.add(s.place.id)
     }
@@ -366,35 +469,126 @@ export function generateCourse(opts: GenerateOptions): Course {
   if (durProfile.allowLodging) {
     const nightsCount = daysOf(duration, dateRange) - 1
     let have = picked.filter((p) => LODGING.has(p.category)).length
-    for (const s of scored) {
-      if (have >= nightsCount) break
-      if (!LODGING.has(s.place.category) || usedIds.has(s.place.id)) continue
-      picked.push(s.place)
-      usedIds.add(s.place.id)
-      have++
+    // 떨어진 숙소부터 찾고, 없으면 붙어 있는 숙소라도 넣는다(봉화처럼 숙소가 한 마을에 몰린 곳).
+    for (const allowClash of [false, true]) {
+      for (const s of scored) {
+        if (have >= nightsCount) break
+        if (!LODGING.has(s.place.category) || usedIds.has(s.place.id) || (!allowClash && clashes(s.place)) || sameSpot(s.place, picked)) continue
+        picked.push(s.place)
+        usedIds.add(s.place.id)
+        have++
+      }
     }
   }
 
   // 2.5) 다중 거점 — 거점 시군마다 최소 1곳 보장. 한 거점의 후보가 점수에서 밀려 통째로 빠지면
   //      제목은 "경주시 · 포항시"인데 6곳이 전부 경주인 코스가 된다.
-  if (baseSigungus.length > 1) ensureEveryBase(picked, usedIds, scored, baseSigungus)
+  if (bases.length > 1) ensureEveryBase(picked, usedIds, scored, bases, new Set(pinned.map((p) => p.id)), Math.max(1, Math.floor(desired / (bases.length + 1))))
 
   // 3) NN 정렬 — 거점 여러 곳이면 시군구별 클러스터로 묶어 점프 최소화. 이후 2-opt 로 총 이동거리 최소화.
-  const nnOrdered = clusteredNearestNeighbor(picked, baseCenter, baseSigungus)
-  let ordered = twoOptImprove(nnOrdered, baseCenter)
+  const nnOrdered = clusteredNearestNeighbor(picked, baseCenter, bases)
+  // 거점이 여럿이면 2-opt 를 건너뛴다 — 전체 거리만 보고 순서를 섞으면 시·군 묶음이 풀려 거점 사이를 왔다 갔다 한다
+  // (2,000회 측정: 평균 거리는 같고 왕복만 줄었다).
+  let ordered = bases.length > 1 ? nnOrdered : twoOptImprove(nnOrdered, baseCenter)
 
   // 3.5) 동선 위생 — 순서를 잘 짜도 아웃라이어가 뽑혀 있으면 장거리 구간이 남는다.
-  ordered = enforceLegLimit(ordered, baseCenter, durProfile.legLimitKm, scored, usedIds, baseSigungus)
+  ordered = enforceLegLimit(ordered, baseCenter, durProfile.legLimitKm, scored, usedIds, bases, new Set(pinned.map((p) => p.id)))
 
   // 3.7) 일차 배정 — 숙소는 그날의 마지막, 축제는 열리는 날에. (당일 코스는 그대로)
-  const dayOf = planDays(ordered, baseCenter, daysOf(duration, dateRange), dateRange)
-  if (dayOf) ordered = dayOf.map((d) => d.place)
+  let dayOf = planDays(ordered, baseCenter, daysOf(duration, dateRange), dateRange)
+  // 옮길 날이 없어 확인된 휴무일에 남은 곳은 뺀다(한 곳뿐인 코스의 첫날 휴무, 갈 수 있는 날이 일정에 없는 경우). 밤 숙소·고정 장소는 둔다.
+  for (let guard = ordered.length; dateRange && guard > 0; guard--) {
+    const cur = dayOf ?? ordered.map((place) => ({ place, day: 1 }))
+    const stuck = cur.find(
+      (x, i) =>
+        !pinnedIds.has(x.place.id) &&
+        x.place.category !== 'festival' &&
+        !(LODGING.has(x.place.category) && cur[i + 1] && cur[i + 1].day !== x.day) &&
+        closedOn(x.place.restDate, ymdOfDayIso(dateRange.start, x.day)) === true,
+    )
+    if (!stuck) break
+    ordered = ordered.filter((p) => p !== stuck.place)
+    dayOf = planDays(ordered, baseCenter, daysOf(duration, dateRange), dateRange)
+    const note = notes.find((n) => n.code === 'closedSkipped')
+    if (note) note.n = (note.n ?? 0) + 1
+    else notes.push({ code: 'closedSkipped', n: 1 })
+  }
+  if (ordered.length === 0) return { ...emptyCourse({ ...opts, profile: primaryProfile, hiddenMode }), notes }
+  // 3.8) 그날 잘 곳이 마지막 방문지에서 15km 넘게 떨어져 있으면, 5km 넘게 가까운 다른 숙소로 바꾼다.
+  //      숙소는 동선이 정해지기 전에 점수로 뽑아서, 하루를 감포에서 끝내고 불국사 앞에서 자는 식이 된다.
+  if (dayOf) {
+    for (let i = 1; i < dayOf.length - 1; i++) {
+      const cur = dayOf[i]
+      if (!LODGING.has(cur.place.category) || dayOf[i + 1].day === cur.day || pinned.some((p) => p.id === cur.place.id)) continue
+      const from = dayOf[i - 1].place.position
+      const km = haversineKm(from, cur.place.position)
+      if (km <= 15) continue
+      const near = scored
+        .filter((s) => LODGING.has(s.place.category) && !usedIds.has(s.place.id) && haversineKm(from, s.place.position) <= km - 5 && !sameSpot(s.place, dayOf.map((d) => d.place)))
+        .sort((a, b) => haversineKm(from, a.place.position) - haversineKm(from, b.place.position))[0]
+      if (!near) continue
+      usedIds.add(near.place.id)
+      dayOf[i] = { ...cur, place: near.place }
+    }
+    ordered = dayOf.map((d) => d.place)
+  }
+
+  // 첫 구간의 출발점 — 거점이 여럿이면 전체 평균 지점(시·군 사이 허공)이 아니라 처음 들르는 시·군의 중심으로 잡는다.
+  const startCenter = (bases.length > 1 && ordered[0]?.sigunguCode !== undefined && baseCenters.get(ordered[0].sigunguCode)) || baseCenter
+
+  // 3.9) 하루 일정량 — 이동 + 체류가 한도(9시간)를 넘는 날은 점수가 가장 낮은 곳부터 뺀다. 숙소·축제·고정 장소는 남긴다.
+  const scoreById = new Map(scored.map((x) => [x.place.id, x.score]))
+  const plan = dayOf ?? ordered.map((place) => ({ place, day: 1 }))
+  let trimmed = 0
+  for (;;) {
+    const mins = new Map<number, number>()
+    plan.forEach((x, i) => {
+      const km = round1(haversineKm(i === 0 ? startCenter : plan[i - 1].place.position, x.place.position))
+      mins.set(x.day, (mins.get(x.day) ?? 0) + (CATEGORY_STAY_MINUTES[x.place.category] ?? 60) + estimateMinutes(km))
+    })
+    const over = [...mins].find(([, m]) => m > DAY_BUDGET_MIN)?.[0]
+    if (over === undefined) break
+    const today = plan.filter((x) => x.day === over)
+    const victim = today
+      .filter((x) => !LODGING.has(x.place.category) && x.place.category !== 'festival' && !pinnedIds.has(x.place.id))
+      .sort((a, b) => (scoreById.get(a.place.id) ?? 0) - (scoreById.get(b.place.id) ?? 0))[0]
+    if (!victim || today.length <= 1) break
+    plan.splice(plan.indexOf(victim), 1)
+    trimmed++
+  }
+  if (trimmed > 0) notes.push({ code: 'dayTrimmed', n: trimmed })
+  ordered = plan.map((x) => x.place)
+
+  // 조건을 넓히거나 줄인 내역 — 결과 화면이 이유를 보여 준다.
+  const farthest = Math.max(...ordered.map((p) => haversineKm(baseCenter, p.position)))
+  if (bases.length <= 1 && farthest > durProfile.hardCutoffKm) notes.push({ code: 'poolWidened', km: Math.round(farthest) })
+  const droppedBases = baseSigungus.filter((sg) => !ordered.some((p) => p.sigunguCode === sg))
+  if (droppedBases.length > 0 && droppedBases.length < baseSigungus.length) notes.push({ code: 'baseDropped', codes: droppedBases })
+  if (hasFestivalLink && !ordered.some((p) => p.category === 'festival')) notes.push({ code: 'noFestival' })
+  const totalDays = daysOf(duration, dateRange)
+  if (trimmed === 0 && ordered.length < desired) {
+    // 하루 3곳 기준으로 알맞은 일수 — 지금 일수보다 짧을 때만 제안한다.
+    const fit = Math.max(1, Math.ceil(ordered.length / 3))
+    notes.push({ code: 'fewPlaces', n: ordered.length, target: desired, ...(fit < totalDays ? { days: fit } : {}) })
+  }
+
+  const nightLodging = new Set(plan.filter((x, i) => LODGING.has(x.place.category) && plan[i + 1] && plan[i + 1].day !== x.day).map((x) => x.place.id))
+  const reasonOf = (p: Place): PickReason =>
+    pinnedIds.has(p.id) ? 'pinned'
+    : favoriteIds.has(p.id) ? 'favorite'
+    : p.category === 'festival' ? 'festival'
+    : nightLodging.has(p.id) ? 'lodging'
+    : p.name.includes('유네스코') ? 'unesco'
+    : popularRank(p, popularKeys) >= 0 ? 'popular'
+    : (companionMult[p.category] ?? 1) > 1 ? 'companion'
+    : quotaCats.has(p.category) ? 'profile'
+    : 'nearby'
 
   // 4) 거리 계산
   const items: CourseItem[] = ordered.map((p, i) => {
-    const prev = i === 0 ? baseCenter : ordered[i - 1].position
+    const prev = i === 0 ? startCenter : ordered[i - 1].position
     const d = haversineKm(prev, p.position)
-    return { place: p, order: i + 1, distanceFromPrevKm: round1(d), ...(dayOf ? { day: dayOf[i].day } : {}) }
+    return { place: p, order: i + 1, distanceFromPrevKm: round1(d), ...(dayOf ? { day: plan[i].day } : {}), reason: reasonOf(p) }
   })
   // 제목은 실제로 들르는 거점만 — 동선 위생에서 한 거점이 통째로 빠지면 "안동·경주"인데 안동만 도는 코스가 된다.
   const visitedBases = baseSigungus.filter((sg) => ordered.some((p) => p.sigunguCode === sg))
@@ -404,7 +598,7 @@ export function generateCourse(opts: GenerateOptions): Course {
     id: `course-${Date.now()}`,
     title: title ?? buildAutoTitle(visitedBases.length > 0 ? visitedBases : baseSigungus, primaryProfile, lang),
     baseSigungus,
-    baseCenter,
+    baseCenter: startCenter,
     duration,
     dateRange,
     profile: primaryProfile,
@@ -415,6 +609,8 @@ export function generateCourse(opts: GenerateOptions): Course {
     createdAt: new Date().toISOString(),
     lang,
     mealPool: nearestToRoute(restaurants, ordered, 30),
+    basis: { profiles: activeProfiles.length > 0 ? activeProfiles : [primaryProfile], companions },
+    ...(notes.length > 0 ? { notes } : {}),
   }
 }
 
@@ -449,22 +645,38 @@ export function planDays(
   const rest = route.filter((p) => !lodgings.includes(p))
 
   const build = (seq: Place[]): Place[][] => {
-    const pool = [...lodgings]
     const queue = [...seq]
     const chunks: Place[][] = []
     let left = route.length
+    const nightsWithBed = Math.min(days - 1, lodgings.length)
     for (let d = 0; d < days; d++) {
       const size = Math.ceil(left / (days - d))
-      left -= size
-      const sleepHere = d < days - 1 && pool.length > 0
-      const chunk = queue.splice(0, d === days - 1 ? queue.length : size - (sleepHere ? 1 : 0))
-      if (sleepHere) {
-        const from = chunk[chunk.length - 1]?.position ?? origin
-        pool.sort((a, b) => haversineKm(from, a.position) - haversineKm(from, b.position))
-        chunk.push(pool.shift()!)
-      }
+      const sleepHere = d < nightsWithBed
+      let take = d === days - 1 ? queue.length : size - (sleepHere ? 1 : 0)
+      // 같은 시·군의 마지막 한 곳이 다음 날로 넘어가면 그날 다른 시·군을 돌다 되돌아온다 — 하루에 한 곳 더 넣어 묶음을 끝낸다.
+      const sg = (i: number) => queue[i]?.sigunguCode
+      // 단, 남은 날마다 한 곳씩은 남아야 한다 — 더 넣다가 뒤쪽 날이 비어 4박 일정이 4일로 줄었다.
+      if (d < days - 1 && take >= 1 && queue.length - take - 1 >= days - d - 1 && queue.length - take >= 2 && sg(take) === sg(take - 1) && sg(take + 1) !== sg(take)) take++
+      const chunk = queue.splice(0, take)
+      left -= chunk.length + (sleepHere ? 1 : 0)
       chunks.push(chunk)
     }
+    // 숙소를 밤에 배정 — 그날 방문지에서 가장 가까운 숙소가 되도록 전체 조합 중 합이 가장 짧은 것(밤은 최대 6).
+    // 하루씩 가까운 것부터 고르면 뒤쪽 밤에 먼 숙소만 남는다.
+    const gap = (d: number, l: Place) => Math.min(...(chunks[d].length ? chunks[d] : [{ position: origin }]).map((p) => haversineKm(p.position, l.position)))
+    let best: Place[] = []
+    let bestSum = Infinity
+    const assign = (done: Place[], todo: Place[], sum: number) => {
+      if (sum >= bestSum) return
+      if (done.length === nightsWithBed) {
+        bestSum = sum
+        best = done
+        return
+      }
+      todo.forEach((l, i) => assign([...done, l], [...todo.slice(0, i), ...todo.slice(i + 1)], sum + gap(done.length, l)))
+    }
+    assign([], lodgings, 0)
+    best.forEach((l, d) => chunks[d].push(l))
     return chunks
   }
   // 동선은 어느 쪽 끝에서 출발해도 되므로, 숙소를 끼웠을 때 더 짧은 방향을 고른다.
@@ -472,14 +684,20 @@ export function planDays(
   const rev = build([...rest].reverse())
   const chunks = pathLength(fwd.flat(), origin) <= pathLength(rev.flat(), origin) ? fwd : rev
 
+  // 그날 갈 수 있는가 — 축제는 행사 기간 안, 그 밖의 장소는 확인된 휴무일이 아닐 것. 날짜 없는 코스는 늘 가능.
+  const openOn = (p: Place, d: number) => {
+    if (!range) return true
+    const ymd = ymdOfDayIso(range.start, d + 1)
+    const f = p as Festival
+    if (p.category === 'festival' && f.eventStartDate) return f.eventStartDate <= ymd && ymd <= f.eventEndDate
+    return closedOn(p.restDate, ymd) !== true
+  }
   if (range) {
-    const startMs = Date.parse(range.start)
-    const ymdOfDay = (d: number) => new Date(startMs + d * 86_400_000).toISOString().slice(0, 10).replace(/-/g, '')
-    const openOn = (f: Festival, d: number) => f.eventStartDate <= ymdOfDay(d) && ymdOfDay(d) <= f.eventEndDate
     for (let d = 0; d < days; d++) {
       for (const p of [...chunks[d]]) {
-        const f = p as Festival
-        if (p.category !== 'festival' || !f.eventStartDate || openOn(f, d)) continue
+        const f = p
+        // 밤 숙소는 옮기지 않는다(그날 잘 곳이 사라진다).
+        if (lodgings.includes(p) || openOn(f, d)) continue
         // 열리는 날 중 가장 가까운 날로 — 그날 숙소 앞(없으면 맨 끝)에 넣는다.
         const target = [...Array(days).keys()].filter((x) => openOn(f, x)).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0]
         if (target === undefined) continue
@@ -490,33 +708,86 @@ export function planDays(
       }
     }
   }
+  // 빈 날 채우기 — 휴무·축제 때문에 옮기다 하루가 비면 뒤의 날들이 한 칸씩 당겨져 날짜가 어긋난다(옮긴 곳이 다시 휴무일에 놓였다).
+  // 가장 많이 담긴 날에서 그날 문 여는 곳 하나를 가져온다. 한 곳뿐인 날에서 가져오면 그날이 비므로 다시 돌며 채운다
+  // (한 번 옮긴 곳은 다시 옮기지 않아 끝난다). 가져올 곳이 없으면 비워 둔다.
+  const refilled = new Set<Place>()
+  for (let guard = 0; guard < days * 2; guard++) {
+    const d = chunks.findIndex((c) => c.length === 0)
+    if (d < 0) break
+    const donor = chunks
+      .flatMap((c) => c.filter((p) => !lodgings.includes(p) && !refilled.has(p) && openOn(p, d)).map((p) => ({ c, p })))
+      .sort((x, y) => y.c.length - x.c.length)[0]
+    if (!donor) break
+    donor.c.splice(donor.c.indexOf(donor.p), 1)
+    chunks[d].push(donor.p)
+    refilled.add(donor.p)
+  }
   // 날마다 방문 순서를 다시 고른다 — 전날 마지막(숙소)에서 출발해 오늘 숙소로 끝나는 가장 짧은 순서.
   // 숙소를 끼워 넣으면 전체 동선 기준으로 짠 순서가 그날 기준으로는 돌아가는 길이 된다.
-  let prev = origin
-  for (const c of chunks) {
-    const last = c[c.length - 1]
-    const tail = last && lodgings.includes(last) ? c.pop() : undefined
-    // ponytail: 전수 탐색 — 하루 7곳(5,040가지)까지만. 그보다 많으면 기존 순서 유지.
-    if (c.length > 1 && c.length <= 7) {
-      let best = c.slice()
-      let bestLen = Infinity
-      const walk = (done: Place[], todo: Place[]) => {
-        if (todo.length === 0) {
-          const len = pathLength(tail ? [...done, tail] : done, prev)
-          if (len < bestLen) {
-            bestLen = len
-            best = done.slice()
+  const arrange = (cs: Place[][]): { days: Place[][]; len: number } => {
+    let prev = origin
+    let len = 0
+    const out: Place[][] = []
+    for (const c0 of cs) {
+      const c = c0.slice()
+      const last = c[c.length - 1]
+      const tail = last && lodgings.includes(last) ? c.pop() : undefined
+      let best = c
+      let bestLen = pathLength(tail ? [...c, tail] : c, prev)
+      // ponytail: 전수 탐색 — 하루 7곳(5,040가지)까지만. 그보다 많으면 기존 순서 유지.
+      if (c.length > 1 && c.length <= 7) {
+        const walk = (done: Place[], todo: Place[]) => {
+          if (todo.length === 0) {
+            const l = pathLength(tail ? [...done, tail] : done, prev)
+            if (l < bestLen) {
+              bestLen = l
+              best = done.slice()
+            }
+            return
           }
-          return
+          todo.forEach((p, i) => walk([...done, p], [...todo.slice(0, i), ...todo.slice(i + 1)]))
         }
-        todo.forEach((p, i) => walk([...done, p], [...todo.slice(0, i), ...todo.slice(i + 1)]))
+        walk([], c)
       }
-      walk([], c)
-      c.splice(0, c.length, ...best)
+      const day = tail ? [...best, tail] : best
+      out.push(day)
+      len += bestLen
+      prev = day[day.length - 1]?.position ?? prev
     }
-    if (tail) c.push(tail)
-    prev = c[c.length - 1]?.position ?? prev
+    return { days: out, len }
   }
+  let cur = arrange(chunks)
+  // 날짜 사이 옮기기 — 개수로만 자르면 둘째 날 지나친 곳 바로 옆을 셋째 날 다시 찾아간다(안동+경주: 도산서원을 위해 34km 되돌아감).
+  // 한 곳을 다른 날로 옮겨 전체 이동이 5km 넘게 줄고, 받는 날이 하루 한도·개수 상한 안이면 옮긴다. 숙소·축제는 그대로.
+  // (몇 km 아끼자고 옮기면 날짜별 개수만 기운다.) 보내는 날에는 2곳 이상 남긴다 — 귀갓길인 마지막 날만 1곳까지.
+  const cap = Math.ceil(route.length / days) + 1
+  const fits = (ds: Place[][], d: number) => {
+    let prev = d === 0 ? origin : (ds[d - 1][ds[d - 1].length - 1]?.position ?? origin)
+    let min = 0
+    for (const p of ds[d]) {
+      min += (CATEGORY_STAY_MINUTES[p.category] ?? 60) + estimateMinutes(haversineKm(prev, p.position))
+      prev = p.position
+    }
+    return min <= DAY_BUDGET_MIN
+  }
+  search: for (let pass = 0; pass < 8; pass++) {
+    for (let a = 0; a < cur.days.length; a++) {
+      for (const p of cur.days[a]) {
+        if (lodgings.includes(p) || p.category === 'festival' || cur.days[a].length <= (a === cur.days.length - 1 ? 1 : 2)) continue
+        for (let b = 0; b < cur.days.length; b++) {
+          if (b === a || cur.days[b].length >= cap || !openOn(p, b)) continue
+          const next = arrange(cur.days.map((d, i) => (i === a ? d.filter((x) => x !== p) : i === b ? [p, ...d] : d)))
+          if (next.len < cur.len - 5 && fits(next.days, b)) {
+            cur = next
+            continue search
+          }
+        }
+      }
+    }
+    break
+  }
+  chunks.splice(0, chunks.length, ...cur.days)
   // 빈 날은 건너뛰어 일차 번호가 이어지게 한다.
   return chunks.filter((c) => c.length > 0).flatMap((c, i) => c.map((place) => ({ place, day: i + 1 })))
 }
@@ -537,6 +808,37 @@ export function recomputeCourse(c: Course, baseCenter?: LatLng): Course {
     totalDistanceKm: totalKm,
     estimatedTravelMinutes: estimateMinutes(totalKm),
   }
+}
+
+/**
+ * 휴무일 피하기 — 운영 정보를 불러온 뒤, 확인된 휴무일에 놓인 방문지를 쉬지 않는 가장 가까운 날로 옮긴다.
+ * 옮길 날이 없으면(당일 코스·기간 내내 휴무) 그대로 두고 stuck 으로 센다 — 화면이 경고를 띄운다.
+ */
+export function avoidClosedDays(c: Course): { course: Course; moved: number; stuck: number } {
+  if (!c.dateRange) return { course: c, moved: 0, stuck: 0 }
+  const start = c.dateRange.start
+  const days = splitIntoDays(c).map((d) => [...d.items])
+  const closed = (it: CourseItem, d: number) => closedOn(it.place.restDate, ymdOfDayIso(start, d + 1)) === true
+  const isNightBed = (d: number, it: CourseItem) => d < days.length - 1 && days[d][days[d].length - 1] === it && LODGING.has(it.place.category)
+  let moved = 0
+  let stuck = 0
+  for (let d = 0; d < days.length; d++) {
+    for (const it of [...days[d]]) {
+      if (!closed(it, d) || isNightBed(d, it)) continue
+      const target = days.map((_, x) => x).filter((x) => !closed(it, x)).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0]
+      if (target === undefined || days[d].length <= 1) {
+        stuck++
+        continue
+      }
+      days[d].splice(days[d].indexOf(it), 1)
+      const dest = days[target]
+      const last = dest[dest.length - 1]
+      dest.splice(last && isNightBed(target, last) ? dest.length - 1 : dest.length, 0, it)
+      moved++
+    }
+  }
+  if (moved === 0) return { course: c, moved, stuck }
+  return { course: recomputeCourse({ ...c, items: days.flatMap((its, i) => its.map((it) => ({ ...it, day: i + 1 }))) }), moved, stuck }
 }
 
 /**
@@ -574,39 +876,53 @@ export function reoptimizeCourse(c: Course, baseCenter?: LatLng): Course {
 }
 
 /**
- * 두 코스 union 머지 — 협업 동시 편집 충돌 완화용. 장소·투표·기여자는 합집합,
- * addedBy 는 먼저 추가한 쪽(base) 우선. 머지 후 reoptimizeCourse 로 동선을 다시 짠다.
+ * 협업 3-way 병합 — 내가 고치는 사이 다른 사람이 먼저 서버에 썼을 때, 내 변경분만 그 위에 다시 얹는다.
+ *   base   마지막으로 서버와 같았던 코스      mine   내가 고친 코스      remote   서버의 최신 코스
+ * 내 변경분 = base 대비 mine 의 차이(추가·삭제·투표·제목·순서). 나머지는 전부 remote 를 따른다.
+ * 예전엔 두 코스를 합집합으로 합쳤는데, 그러면 상대가 지운 장소가 내 쪽에 남아 있다가 되살아났다.
  */
-export function mergeCourses(base: Course, incoming: Course): Course {
-  const map = new Map<string, CourseItem>()
-  for (const it of base.items) map.set(it.place.id, it)
-  for (const it of incoming.items) {
-    const ex = map.get(it.place.id)
-    if (!ex) {
-      map.set(it.place.id, it)
-      continue
-    }
-    const votes = Array.from(new Set([...(ex.votes ?? []), ...(it.votes ?? [])]))
-    map.set(it.place.id, {
-      ...ex,
-      votes: votes.length > 0 ? votes : undefined,
-      addedBy: ex.addedBy ?? it.addedBy,
+export function rebaseCourse(base: Course, mine: Course, remote: Course): Course {
+  const ids = (c: Course) => c.items.map((it) => it.place.id)
+  const baseIds = new Set(ids(base))
+  const mineById = new Map(mine.items.map((it) => [it.place.id, it] as const))
+  const baseById = new Map(base.items.map((it) => [it.place.id, it] as const))
+  const removedByMe = new Set([...baseIds].filter((id) => !mineById.has(id)))
+
+  // 상대 기준 목록에서 내가 지운 것을 빼고, 투표는 내 변경분(켠 것·끈 것)만 반영한다.
+  const kept: CourseItem[] = remote.items
+    .filter((it) => !removedByMe.has(it.place.id))
+    .map((it) => {
+      const m = mineById.get(it.place.id)
+      if (!m) return it
+      const before = new Set(baseById.get(it.place.id)?.votes ?? [])
+      const after = new Set(m.votes ?? [])
+      const votes = new Set(it.votes ?? [])
+      for (const v of after) if (!before.has(v)) votes.add(v)
+      for (const v of before) if (!after.has(v)) votes.delete(v)
+      return { ...it, votes: votes.size > 0 ? [...votes] : undefined }
     })
+  const keptIds = new Set(kept.map((it) => it.place.id))
+  const addedByMe = mine.items.filter((it) => !baseIds.has(it.place.id) && !keptIds.has(it.place.id))
+  let items = [...kept, ...addedByMe]
+
+  // 순서 — 내가 순서를 바꿨을 때만 내 순서를 따른다(둘 다 가진 장소 기준). 상대만 가진 장소는 뒤에 붙는다.
+  const common = (c: Course) => ids(c).filter((id) => baseIds.has(id) && mineById.has(id))
+  if (common(mine).join() !== common(base).join()) {
+    const rank = new Map(ids(mine).map((id, i) => [id, i] as const))
+    const dayOf = (it: CourseItem) => mineById.get(it.place.id)?.day ?? it.day
+    items = items
+      .map((it) => ({ ...it, ...(dayOf(it) != null ? { day: dayOf(it) } : {}) }))
+      .sort((a, b) => (rank.get(a.place.id) ?? Infinity) - (rank.get(b.place.id) ?? Infinity))
   }
-  const contributors = mergeContributors(base.contributors, incoming.contributors)
-  const companionsByContributor = {
-    ...(base.companionsByContributor ?? {}),
-    ...(incoming.companionsByContributor ?? {}),
-  }
-  const merged: Course = {
-    ...base,
-    title: base.title || incoming.title,
-    items: [...map.values()],
-    contributors,
-    companionsByContributor:
-      Object.keys(companionsByContributor).length > 0 ? companionsByContributor : undefined,
-  }
-  return reoptimizeCourse(merged)
+
+  const companionsByContributor = { ...(remote.companionsByContributor ?? {}), ...(mine.companionsByContributor ?? {}) }
+  return recomputeCourse({
+    ...remote,
+    title: mine.title !== base.title ? mine.title : remote.title,
+    items,
+    contributors: mergeContributors(mine.contributors, remote.contributors),
+    companionsByContributor: Object.keys(companionsByContributor).length > 0 ? companionsByContributor : undefined,
+  })
 }
 
 /** 기여자 목록 합집합 — id 기준 중복 제거, 먼저 등장한 쪽의 name/color 보존. */
@@ -707,6 +1023,9 @@ function scoreOf(
   if (distKm > durProfile.radiusKm) {
     const over = distKm / durProfile.radiusKm
     score *= Math.max(0.05, 1 - (over - 1) * 0.6)
+  } else {
+    // 반경 안에서도 가까운 쪽을 조금 더 — 점수가 같은 서원·시장 중 외곽 것이 무작위로 뽑혀 30~40km 구간이 생겼다.
+    score *= 1 - 0.3 * (distKm / durProfile.radiusKm)
   }
 
   return score
@@ -745,17 +1064,18 @@ function buildQuotas(
     base.temple = 2
   }
   if (profile === 'hanok_emotion') {
-    base.hanok = allowLodging ? 1 : 0
+    // 당일이어도 한 곳은 한옥 — 묵지 않고 둘러보는 고택이다. 0으로 두면 '한옥 감성' 코스에 한옥이 하나도 없었다.
+    base.hanok = 1
     base.seowon = 2
-    // 당일치기 한옥감성 → 한옥 못 가는 대신 attraction(한옥마을 등) 한 자리 추가
-    if (!allowLodging) base.attraction = 1
   }
   if (profile === 'experience_focus') {
     base.experience = 2
   }
   if (profile === 'known_gb') {
-    // 대표 코스 — 정석 관광지 자리 한 칸 추가
-    base.attraction = Math.max(base.attraction, 1)
+    // 대표 코스 — 서원·사찰·시장(+숙소)만 자리를 잡고, 남는 자리는 유형을 가리지 않고 점수(인지도) 순으로 채운다.
+    // 남는 자리를 관광지 quota 로 두면 당일(4곳)엔 관광지가 0칸이라 첨성대·동궁과 월지가 한 번도 안 나왔다.
+    base.experience = 0
+    return base
   }
   // 남는 자리는 attraction 으로 (한옥마을·관광지 류)
   const sum = Object.values(base).reduce((a, b) => a + b, 0)
@@ -796,7 +1116,7 @@ function buildQuotasMulti(
   }
   // 슬롯이 비어 있으면 attraction 으로 메꿈 (축제 자리는 엔진에서 별도 추가)
   const slotsForFest = hasFestivalLink ? 1 : 0
-  if (sum + slotsForFest < total) {
+  if (sum + slotsForFest < total && !profiles.includes('known_gb')) {
     merged.attraction += total - sum - slotsForFest
   }
   return merged
@@ -933,9 +1253,18 @@ function enforceLegLimit(
   scored: { place: Place; score: number }[],
   usedIds: Set<string>,
   baseSigungus: number[],
+  /** 빼면 안 되는 장소(운영자 고정) */
+  keepIds: Set<string>,
 ): Place[] {
   if (ordered.length === 0) return ordered
   let current = [...ordered]
+  const multi = baseSigungus.length > 1
+  // 거점이 여럿이면 2-opt 를 건너뛴다(시·군 묶음이 풀려 왕복이 생긴다).
+  const reorder = (ps: Place[]) => {
+    const nn = clusteredNearestNeighbor(ps, origin, baseSigungus)
+    return multi ? nn : twoOptImprove(nn, origin)
+  }
+  const isBase = (p: Place) => p.sigunguCode !== undefined && baseSigungus.includes(p.sigunguCode)
   const minCount = Math.max(3, ordered.length - 2)
   let guard = 0
   while (guard++ < 6) {
@@ -944,7 +1273,11 @@ function enforceLegLimit(
     let prev = origin
     for (let i = 0; i < current.length; i++) {
       const d = haversineKm(prev, current[i].position)
-      if (d > worstLeg) {
+      // 고른 시·군 사이를 건너가는 구간은 어쩔 수 없는 이동이다 — 상한으로 걸러내면 한쪽 시·군이 통째로 빠진다.
+      // 첫 구간도 뺀다: 거점이 여럿일 때 출발점은 후보 평균이라 실제 위치가 아니다.
+      // 다만 상한의 2배까지만 — 당일에 100km 떨어진 두 도시, 1박에 울릉+내륙은 하루가 12시간을 넘는다.
+      const transfer = multi && d <= legLimitKm * 2 && current[i].sigunguCode !== ULLEUNG && current[i - 1]?.sigunguCode !== ULLEUNG && (i === 0 || (isBase(current[i]) && isBase(current[i - 1]) && current[i].sigunguCode !== current[i - 1].sigunguCode))
+      if (!transfer && d > worstLeg) {
         worstLeg = d
         worstIdx = i
       }
@@ -953,7 +1286,8 @@ function enforceLegLimit(
     if (worstIdx === -1) break
 
     // 아웃라이어 = 구간 양 끝(첫 구간이면 첫 장소만) 중 무게중심에서 먼 쪽
-    const endpoints = worstIdx === 0 ? [0] : [worstIdx - 1, worstIdx]
+    const endpoints = (worstIdx === 0 ? [0] : [worstIdx - 1, worstIdx]).filter((i) => !keepIds.has(current[i].id))
+    if (endpoints.length === 0) break // 양 끝이 모두 고정 장소 — 그대로 둔다
     let outlierIdx = endpoints[0]
     let outlierDist = -1
     for (const idx of endpoints) {
@@ -979,13 +1313,10 @@ function enforceLegLimit(
 
     if (replacement) {
       usedIds.add(replacement.place.id)
-      current = twoOptImprove(
-        clusteredNearestNeighbor([...kept, replacement.place], origin, baseSigungus),
-        origin,
-      )
+      current = reorder([...kept, replacement.place])
     } else if (kept.length >= minCount) {
       // 대체 없으면 제거
-      current = twoOptImprove(clusteredNearestNeighbor(kept, origin, baseSigungus), origin)
+      current = reorder(kept)
     } else {
       break // 더 줄일 수 없음 — 현재 동선 수용 (풀 전체가 먼 폴백 케이스)
     }

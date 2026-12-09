@@ -32,22 +32,22 @@ import KakaoMap from '@/components/KakaoMap'
 import Thumbnail from '@/components/Thumbnail'
 import AddToHomeDialog from '@/components/AddToHomeDialog'
 import { encodeShare, shareOrCopy, toastForShareResult } from '@/lib/share'
-import { recomputeCourse, reoptimizeCourse, toggleVote } from '@/lib/courseEngine'
+import { avoidClosedDays, recomputeCourse, reoptimizeCourse, toggleVote } from '@/lib/courseEngine'
 import { formatDuration } from '@/lib/duration'
 import { useCollab } from '@/stores/collab'
 import CollabStart from '@/components/CollabStart'
 import CollabPanel from '@/components/CollabPanel'
 import { useToasts } from '@/stores/toasts'
 import type { Place, CollabContributor, Course, CourseItem } from '@/types/domain'
-import { CATEGORY_STAY_MINUTES, calcSlowIndex, gemNamesOf } from '@/lib/slowIndex'
+import { calcSlowIndex, gemNamesOf } from '@/lib/slowIndex'
 import { estimateMinutes } from '@/lib/geo'
 import { loadVisitorBoost } from '@/api/bigdata'
-import { daysOf, mealOptions, splitIntoDays } from '@/lib/itinerary'
+import { DAY_BUDGET_MIN, LODGING, dayMinutes, daysOf, mealOptions, splitIntoDays } from '@/lib/itinerary'
+import { closedOn, ymdOfDay } from '@/lib/openInfo'
+import { loadDetail } from '@/api/tour'
+import { findSigungu } from '@/constants/sigungu'
 import { renderCourseCardBlob } from '@/lib/courseCard'
-import {
-  segmentCarMinutes,
-  segmentTransitMinutes,
-} from '@/lib/travelTime'
+import { segmentTransitMinutes } from '@/lib/travelTime'
 
 export default function CourseResult() {
   const { t } = useTranslation()
@@ -63,6 +63,7 @@ export default function CourseResult() {
   const publish = useCollab((s) => s.publish)
   const favPlaces = useFavorites((s) => s.places)
   const [addHomeOpen, setAddHomeOpen] = useState(false)
+  const [loadingHours, setLoadingHours] = useState(false)
   /**
    * 보기 / 수정 두 모드.
    *
@@ -350,6 +351,35 @@ export default function CourseResult() {
     pushToast(t('collab.reoptimized', { km: opt.totalDistanceKm }), { type: 'success' })
   }
 
+  /**
+   * 운영시간·휴무·예약 정보 불러오기 — 장소마다 상세 조회가 필요해 누를 때만 부른다.
+   * 불러온 뒤 확인된 휴무일과 겹친 방문지는 문 여는 날로 옮긴다(옮길 날이 없으면 경고로 남긴다).
+   */
+  async function handleLoadHours() {
+    if (!course || loadingHours) return
+    setLoadingHours(true)
+    try {
+      const details: Partial<Place>[] = await Promise.all(
+        course.items.map((it) => (it.place.infoChecked ? Promise.resolve({}) : loadDetail(it.place.id, it.place.contentTypeId, lang))),
+      )
+      if (details.every((d, i) => !course.items[i].place.infoChecked && Object.keys(d).length === 0)) {
+        pushToast(t('course.check.loadFailed'), { type: 'error' })
+        return
+      }
+      const items = course.items.map((it, i) => {
+        const d = details[i]
+        if (Object.keys(d).length === 0) return it
+        const { openHours, restDate, bookingUrl, bookingInfo } = d
+        return { ...it, place: { ...it.place, openHours, restDate, bookingUrl, bookingInfo, infoChecked: true } }
+      })
+      const fixed = avoidClosedDays({ ...course, items })
+      applyCourse(fixed.course)
+      if (fixed.moved > 0) pushToast(t('course.check.movedToast', { n: fixed.moved }), { type: 'info', duration: 5000 })
+    } finally {
+      setLoadingHours(false)
+    }
+  }
+
   // 제목 편집 확정 — 변경분만 반영(협업 publish 포함).
   function commitTitle(next: string) {
     if (!course) return
@@ -526,14 +556,17 @@ export default function CourseResult() {
                               {t('course.visitedUnit')} · {dp.distanceKm}
                               {t('course.km')} ·{' '}
                               {t('course.dayTime', {
-                                travel: formatDuration(dp.items.reduce((a, it) => a + estimateMinutes(it.distanceFromPrevKm), 0), t),
-                                stay: formatDuration(dp.items.reduce((a, it) => a + (CATEGORY_STAY_MINUTES[it.place.category] ?? 60), 0), t),
+                                travel: formatDuration(dayMinutes(dp.items).travel, t),
+                                stay: formatDuration(dayMinutes(dp.items).stay, t),
                               })}
+                              {dayMinutes(dp.items).total > DAY_BUDGET_MIN && (
+                                <b className="cr-note--warn"> · {t('course.check.overBudget', { hours: DAY_BUDGET_MIN / 60 })}</b>
+                              )}
                             </span>
                             <span className="cr-day__rule" aria-hidden />
                           </li>
                         )}
-                        {dp.items.map((it) => {
+                        {dp.items.map((it, i) => {
                           idx++
                           return (
                             <SortableRow
@@ -541,6 +574,8 @@ export default function CourseResult() {
                               item={it}
                               index={idx}
                               lang={lang}
+                              visitYmd={course.dateRange ? ymdOfDay(course.dateRange.start, dp.day) : undefined}
+                              nightStay={dp.day < dayPlans.length && i === dp.items.length - 1 && LODGING.has(it.place.category)}
                               collab={Boolean(course.collabCode)}
                               editable={editMode}
                               voted={(it.votes ?? []).includes(meId)}
@@ -577,12 +612,14 @@ export default function CourseResult() {
             </DndContext>
 
             {!isSaved && <p className="cr-note print-hide">{t('course.unsavedNote')}</p>}
-            {/* 일정의 불확실성 — 시간은 추정이고 운영시간은 반영되지 않았다는 사실을 숨기지 않는다. */}
-            <p className="cr-note">{t('course.estimateNote')}</p>
             {dayPlans.length > 1 &&
-              (dayPlans.length < daysOf(course.duration, course.dateRange) || dayPlans.some((d) => d.items.length < 2)) && (
+              !course.notes?.some((x) => x.code === 'fewPlaces') &&
+              dayPlans.length < daysOf(course.duration, course.dateRange) && (
                 <p className="cr-note cr-note--warn">{t('course.sparseNote')}</p>
               )}
+
+            <WhyCard course={course} />
+            <CheckCard course={course} dayPlans={dayPlans} loading={loadingHours} onLoad={() => void handleLoadHours()} />
 
             {editMode && favPlaces.length > 0 && (
               <section className="surface-pane course-result__add print-hide">
@@ -674,6 +711,8 @@ function SortableRow({
   item,
   index,
   lang,
+  visitYmd,
+  nightStay,
   collab,
   voted,
   voteCount,
@@ -686,6 +725,10 @@ function SortableRow({
   item: CourseItem
   index: number
   lang: 'ko' | 'en' | 'ja' | 'zh'
+  /** 이 장소를 방문하는 날짜(YYYYMMDD) — 날짜 없는 코스는 undefined */
+  visitYmd?: string
+  /** 이날 묵는 숙소 */
+  nightStay: boolean
   collab: boolean
   /** 수정 모드에서만 순서 변경·삭제를 노출한다. */
   editable: boolean
@@ -736,11 +779,12 @@ function SortableRow({
           <span className="cr-row__meta">
             +{item.distanceFromPrevKm}{t('course.km')}
             <span className="course-result__seg-sep">·</span>
-            <CarIcon aria-hidden width={12} height={12} /> {segmentCarMinutes(item.distanceFromPrevKm)}{t('course.min')}
+            <CarIcon aria-hidden width={12} height={12} /> {Math.max(1, estimateMinutes(item.distanceFromPrevKm))}{t('course.min')}
             <span className="course-result__seg-sep">·</span>
             <TransitIcon aria-hidden width={12} height={12} /> {segmentTransitMinutes(item.distanceFromPrevKm)}{t('course.min')}
           </span>
         )}
+        <PlaceInfoLine place={item.place} reason={nightStay ? 'lodging' : item.reason} visitYmd={visitYmd} nightStay={nightStay} />
       </button>
       <div className="cr-row__trailing print-hide">
         {collab && (
@@ -761,6 +805,116 @@ function SortableRow({
         )}
       </div>
     </li>
+  )
+}
+
+/** 방문지 한 줄 정보 — 뽑힌 이유 · 운영시간/휴무(확인된 것만) · 예약. 모르는 값은 '확인 필요'로 적는다. */
+function PlaceInfoLine({ place, reason, visitYmd, nightStay }: { place: Place; reason?: CourseItem['reason']; visitYmd?: string; nightStay: boolean }) {
+  const { t } = useTranslation()
+  const closed = visitYmd ? closedOn(place.restDate, visitYmd) === true : false
+  const needsBooking = nightStay || place.category === 'experience' || place.category === 'templestay'
+  const parts: string[] = []
+  if (reason) parts.push(t(`course.why.reason.${reason}`))
+  if (place.category !== 'festival') {
+    if (place.openHours) parts.push(t('course.check.hours', { v: clip(place.openHours) }))
+    if (place.restDate) parts.push(t('course.check.rest', { v: clip(place.restDate) }))
+    if (!place.openHours && !place.restDate) parts.push(t('course.check.needCheck'))
+  }
+  if (needsBooking) parts.push(place.bookingUrl ? t('course.check.bookingLink') : place.bookingInfo ? t('course.check.booking', { v: clip(place.bookingInfo) }) : t('course.check.bookingNeedCheck'))
+  return (
+    <span className="cr-row__info">
+      {closed && <b className="cr-row__closed">{t('course.check.closedOnDay')}</b>}
+      {parts.join(' · ')}
+    </span>
+  )
+}
+
+/** 관광정보 문구는 태그·줄바꿈이 섞여 길다 — 한 줄로 줄인다. */
+function clip(s: string): string {
+  const v = s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  return v.length > 40 ? `${v.slice(0, 40)}…` : v
+}
+
+/** 이렇게 골랐어요 — 지킨 조건(지역·날짜)과 반영한 선호(취향·동반)를 나눠 보이고, 조건을 넓히거나 줄였으면 이유를 적는다. */
+function WhyCard({ course }: { course: Course }) {
+  const { t } = useTranslation()
+  const lang = useSettings((s) => s.lang)
+  const name = (c: number) => findSigungu(c)?.[lang] ?? ''
+  const days = daysOf(course.duration, course.dateRange)
+  const hours = DAY_BUDGET_MIN / 60
+  const must = [
+    course.baseSigungus.map(name).filter(Boolean).join(' · '),
+    course.dateRange ? t('course.why.dates', { start: course.dateRange.start, end: course.dateRange.end, days }) : t('course.why.datesNone', { days }),
+  ].filter(Boolean)
+  const prefer = [
+    ...(course.basis?.profiles ?? (course.profile ? [course.profile] : [])).map((p) => PROFILE_LABELS[p][lang]),
+    ...(course.basis?.companions ?? []).map((c) => t(`home.chatbot.companions.${c}`)),
+  ]
+  const noteText = (x: NonNullable<Course['notes']>[number]) => {
+    switch (x.code) {
+      case 'baseDropped': return t('course.why.noteBaseDropped', { names: (x.codes ?? []).map(name).join(' · ') })
+      case 'poolWidened': return t('course.why.notePoolWidened', { km: x.km })
+      case 'fewPlaces': return t(x.days ? 'course.why.noteFewPlacesDays' : 'course.why.noteFewPlaces', { n: x.n, target: x.target, days: x.days })
+      case 'noFestival': return t('course.why.noteNoFestival')
+      case 'dayTrimmed': return t('course.why.noteDayTrimmed', { n: x.n, hours })
+      case 'closedSkipped': return t('course.why.noteClosedSkipped', { n: x.n })
+    }
+  }
+  return (
+    <section className="cr-info" aria-label={t('course.why.title')}>
+      <h2 className="cr-info__title">{t('course.why.title')}</h2>
+      <dl className="cr-info__dl">
+        <dt>{t('course.why.must')}</dt>
+        <dd>{must.join(' / ')}</dd>
+        {prefer.length > 0 && (
+          <>
+            <dt>{t('course.why.prefer')}</dt>
+            <dd>{prefer.join(' · ')}</dd>
+          </>
+        )}
+      </dl>
+      <p className="cr-info__line">{t('course.why.defaults', { hours })}</p>
+      {(course.notes ?? []).map((x) => (
+        <p key={x.code} className="cr-info__line cr-note--warn">{noteText(x)}</p>
+      ))}
+    </section>
+  )
+}
+
+/** 출발 전 확인 — 확인하지 못한 운영시간, 휴무일과 겹친 방문지, 숙박 예약, 축제 기간, 이동시간의 기준. */
+function CheckCard({ course, dayPlans, loading, onLoad }: { course: Course; dayPlans: ReturnType<typeof splitIntoDays>; loading: boolean; onLoad: () => void }) {
+  const { t } = useTranslation()
+  const visits = course.items.filter((it) => it.place.category !== 'festival')
+  const unknown = visits.filter((it) => !it.place.infoChecked && !it.place.openHours && !it.place.restDate).length
+  const start = course.dateRange?.start
+  const closedHits = start
+    ? dayPlans.flatMap((d) => d.items.filter((it) => closedOn(it.place.restDate, ymdOfDay(start, d.day)) === true).map((it) => ({ name: it.place.name, day: d.day })))
+    : []
+  const beds = dayPlans.slice(0, -1).map((d) => d.items[d.items.length - 1]?.place).filter((p): p is Place => !!p && LODGING.has(p.category))
+  const fests = course.items.map((it) => it.place).filter((p): p is import('@/types/domain').Festival => p.category === 'festival' && 'eventStartDate' in p)
+  const ymd = (v: string) => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}`
+  return (
+    <section className="cr-info" aria-label={t('course.check.title')}>
+      <h2 className="cr-info__title">{t('course.check.title')}</h2>
+      <ul className="cr-info__list">
+        {closedHits.map((x) => (
+          <li key={x.name} className="cr-note--warn">{t('course.check.closedWarn', x)}</li>
+        ))}
+        <li>
+          {unknown > 0 ? t('course.check.hoursUnknown', { n: unknown }) : t('course.check.hoursAllKnown')}
+          {unknown > 0 && (
+            <button type="button" className="btn-ghost-outline cr-info__btn print-hide" disabled={loading} onClick={onLoad}>
+              {loading ? t('course.check.loadingHours') : t('course.check.loadHours')}
+            </button>
+          )}
+        </li>
+        {beds.length > 0 && <li>{t('course.check.lodging', { names: beds.map((p) => p.name).join(' · ') })}</li>}
+        {fests.map((f) => (
+          <li key={f.id}>{t('course.check.festival', { name: f.name, start: ymd(f.eventStartDate), end: ymd(f.eventEndDate) })}</li>
+        ))}
+        <li>{t('course.check.travel')}</li>
+      </ul>
+    </section>
   )
 }
 
